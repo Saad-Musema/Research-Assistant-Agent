@@ -205,3 +205,11 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Working artifacts (specs, plans)
+docs/superpowers/
+.superpowers/
+runs/
+data/index/
+data/cache/
+data/library.db
