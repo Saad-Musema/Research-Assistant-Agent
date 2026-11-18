@@ -91,3 +91,15 @@ def test_models_and_dataclasses_made_jsonable(tmp_path: Path) -> None:
     assert step.input == {"input_tokens": 1, "output_tokens": 0}
     assert step.output == {"x": 3}
     assert RunRecorder.load(rec.save(tmp_path)).steps[0].output == {"x": 3}
+
+
+def test_totals_latency_is_wall_clock_not_sum_of_nested_spans() -> None:
+    import time
+
+    rec = RunRecorder(question="q", config={})
+    with rec.span("handoff", "librarian", {}):
+        with rec.span("llm", "librarian", {}):
+            time.sleep(0.02)
+    total = rec.run().totals["latency_ms"]
+    outer = max(s.latency_ms for s in rec.run().steps)
+    assert total == pytest.approx(outer, abs=2.0)

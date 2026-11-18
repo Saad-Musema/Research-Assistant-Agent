@@ -74,7 +74,13 @@ def _compute_totals(steps: list[Step]) -> dict[str, float]:
         "tool_calls": sum(1 for s in steps if s.kind == "tool"),
         "input_tokens": sum(s.usage.input_tokens for s in steps if s.usage),
         "output_tokens": sum(s.usage.output_tokens for s in steps if s.usage),
-        "latency_ms": sum(s.latency_ms for s in steps),
+        # Wall clock from first start to last end; spans nest, so summing would double-count.
+        "latency_ms": (
+            max(s.started_at * 1000 + s.latency_ms for s in steps)
+            - min(s.started_at for s in steps) * 1000
+            if steps
+            else 0.0
+        ),
     }
 
 
