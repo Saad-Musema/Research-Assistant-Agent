@@ -33,3 +33,10 @@ def test_overlap_present() -> None:
     prev, cur = chunks[0].text, chunks[1].text
     found = [n for n in range(100, 151) if cur.startswith(prev[-n:])]
     assert found
+
+
+def test_non_positive_target_rejected() -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        chunk_document("d", [(1, _page(0))], target_chars=0)

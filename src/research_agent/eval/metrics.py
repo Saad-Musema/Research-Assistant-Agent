@@ -31,6 +31,8 @@ def percentile(values: list[float], q: float) -> float:
     """Linear-interpolation percentile (same as numpy's default), q in [0, 100]."""
     if not values:
         raise ValueError("percentile of empty list")
+    if not 0 <= q <= 100:
+        raise ValueError(f"q must be in [0, 100], got {q}")
     xs = sorted(values)
     pos = (len(xs) - 1) * q / 100.0
     lo = math.floor(pos)

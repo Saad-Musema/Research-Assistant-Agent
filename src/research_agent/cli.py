@@ -173,5 +173,19 @@ def info() -> None:
     )
 
 
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(help="Port to listen on")] = 8000,
+    host: Annotated[str, typer.Option(help="Interface to bind")] = "127.0.0.1",
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+) -> None:
+    """Run the HTTP API for the web UI."""
+    import uvicorn
+
+    from research_agent.server.api import create_app
+
+    uvicorn.run(create_app(get_settings(), replay=replay), host=host, port=port)
+
+
 if __name__ == "__main__":
     app()

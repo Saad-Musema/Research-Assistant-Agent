@@ -1,7 +1,15 @@
 import json
 from typing import Any
 
-from research_agent.llm.base import LLMError, LLMResponse, Message, ToolCall, ToolSpec, Usage
+from research_agent.llm.base import (
+    INVALID_ARGS_KEY,
+    LLMError,
+    LLMResponse,
+    Message,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 
 _MAX_TOKENS = 4096
 _SCHEMA_HINT = "Respond with only a JSON object matching this schema: "
@@ -24,8 +32,12 @@ def _to_anthropic(messages: list[Message]) -> tuple[str, list[dict[str, Any]]]:
             blocks: list[dict[str, Any]] = []
             if m.content:
                 blocks.append({"type": "text", "text": m.content})
-            blocks += [{"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments} for tc in m.tool_calls]
-            out.append({"role": "assistant", "content": blocks or m.content})
+            blocks += [
+                {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments}
+                for tc in m.tool_calls
+            ]
+            if blocks:  # the API rejects empty assistant content
+                out.append({"role": "assistant", "content": blocks})
         else:
             out.append({"role": "user", "content": m.content})
     return "\n\n".join(system), out
@@ -67,18 +79,31 @@ class AnthropicLLM:
             kwargs["system"] = system
         if tools:
             kwargs["tools"] = [
-                {"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools
+                {"name": t.name, "description": t.description, "input_schema": t.parameters}
+                for t in tools
             ]
         try:
             resp = self._create(kwargs)
         except Exception as e:
             raise LLMError(str(e)) from e
         text = "".join(b.text for b in resp.content if b.type == "text")
-        calls = [ToolCall(id=b.id, name=b.name, arguments=dict(b.input)) for b in resp.content if b.type == "tool_use"]
+        calls = [
+            ToolCall(
+                id=b.id,
+                name=b.name,
+                arguments=b.input
+                if isinstance(b.input, dict)
+                else {INVALID_ARGS_KEY: str(b.input)},
+            )
+            for b in resp.content
+            if b.type == "tool_use"
+        ]
         return LLMResponse(
             text=text,
             tool_calls=calls,
-            usage=Usage(input_tokens=resp.usage.input_tokens, output_tokens=resp.usage.output_tokens),
+            usage=Usage(
+                input_tokens=resp.usage.input_tokens, output_tokens=resp.usage.output_tokens
+            ),
             model=getattr(resp, "model", None) or self.model,
         )
 

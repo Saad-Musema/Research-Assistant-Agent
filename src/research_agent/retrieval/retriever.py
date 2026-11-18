@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -28,27 +29,51 @@ class HybridRetriever:
         self.rrf_k = rrf_k
         self.dense = dense if dense is not None else DenseIndex(embedder.dim)
         self.sparse = SparseIndex()
+        self._lock = threading.RLock()
         self._texts: dict[str, str] = {}
         if dense is not None:
-            wanted = set(dense.ids)
-            self._texts = {c.chunk_id: c.text for c in store.all_chunks() if c.chunk_id in wanted}
-            self._rebuild_sparse()
+            self._reconcile()
 
     @classmethod
     def open(
         cls, store: ChunkStore, embedder: Embedder, index_dir: Path, rrf_k: int = 60
     ) -> "HybridRetriever":
         if (index_dir / "ids.json").exists():
-            return cls(store, embedder, index_dir, rrf_k, dense=DenseIndex.load(index_dir))
+            dense = DenseIndex.load(index_dir)
+            if dense.dim != embedder.dim:
+                raise ValueError(
+                    f"index dimension {dense.dim} does not match embedder dimension "
+                    f"{embedder.dim}; re-ingest the library"
+                )
+            return cls(store, embedder, index_dir, rrf_k, dense=dense)
         return cls(store, embedder, index_dir, rrf_k)
+
+    def _reconcile(self) -> None:
+        """Make the dense index match the store: drop unknown ids, embed missing chunks."""
+        chunks = self.store.all_chunks()
+        in_store = {c.chunk_id for c in chunks}
+        stale = {i for i in self.dense.ids if i not in in_store}
+        if stale:
+            self.dense.remove(stale)
+        kept = set(self.dense.ids)
+        self._texts = {c.chunk_id: c.text for c in chunks if c.chunk_id in kept}
+        missing = [c for c in chunks if c.chunk_id not in self._texts]
+        if missing:
+            self.index_chunks(missing)
+        else:
+            self._rebuild_sparse()
 
     def _rebuild_sparse(self) -> None:
         ids = list(self._texts)
         self.sparse.build(ids, [self._texts[i] for i in ids])
 
     def index_chunks(self, chunks: list[Chunk]) -> None:
+        with self._lock:
+            self._index_chunks(chunks)
+
+    def _index_chunks(self, chunks: list[Chunk]) -> None:
         known = set(self.dense.ids)
-        new = [c for c in chunks if c.chunk_id not in known]
+        new = list({c.chunk_id: c for c in chunks if c.chunk_id not in known}.values())
         if not new:
             return
         self.dense.add([c.chunk_id for c in new], self.embedder.embed([c.text for c in new]))
@@ -56,6 +81,10 @@ class HybridRetriever:
         self._rebuild_sparse()
 
     def remove_doc(self, doc_id: str) -> None:
+        with self._lock:
+            self._remove_doc(doc_id)
+
+    def _remove_doc(self, doc_id: str) -> None:
         drop = {i for i in self.dense.ids if _doc_of(i) == doc_id}
         if not drop:
             return
@@ -67,6 +96,10 @@ class HybridRetriever:
     def search(
         self, query: str, k: int = 8, mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
     ) -> list[Hit]:
+        with self._lock:
+            return self._search(query, k, mode)
+
+    def _search(self, query: str, k: int, mode: str) -> list[Hit]:
         n = max(3 * k, 20)
         dense_hits = (
             self.dense.search(self.embedder.embed([query])[0], n) if mode != "sparse" else []
@@ -92,4 +125,5 @@ class HybridRetriever:
         ]
 
     def save(self) -> None:
-        self.dense.save(self.index_dir)
+        with self._lock:
+            self.dense.save(self.index_dir)

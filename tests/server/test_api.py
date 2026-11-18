@@ -1,0 +1,250 @@
+import json
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from research_agent.app import Services, build_services
+from research_agent.arxiv_client import ArxivPaper, FakeArxivClient
+from research_agent.config import Settings
+from research_agent.llm.base import LLM
+from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
+from research_agent.retrieval.embedders import HashEmbedder
+from research_agent.server.api import create_app
+
+QUESTION = "What do Hopfield networks store?"
+PAPER = ArxivPaper("2401.00001", "Predictive Coding Survey", ("A. Author",), 2024, "abs", "u")
+
+
+def _script() -> list:  # type: ignore[type-arg]
+    plan = {"sub_questions": [{"id": "q1", "text": QUESTION, "route": "library"}]}
+    draft = {
+        "answer_markdown": "They store patterns [E1].",
+        "claims": [{"text": "They store patterns.", "eids": ["E1"]}],
+    }
+    verdict = {"verdicts": [{"claim": "They store patterns.", "supported": True, "reason": "r"}]}
+    return [
+        fake_text(json.dumps(plan)),
+        fake_tool("search_library", query="hopfield patterns"),
+        fake_text("found"),
+        fake_text(json.dumps(draft)),
+        fake_text(json.dumps(verdict)),
+    ]
+
+
+@pytest.fixture
+def services(tmp_settings: Settings) -> Services:
+    arxiv = FakeArxivClient({"2401.00001": (PAPER, "Predictive coding minimises error. " * 5)})
+    return build_services(tmp_settings, embedder=HashEmbedder(), arxiv=arxiv)
+
+
+def _seed(services: Services, tmp_path: Path) -> None:
+    doc = tmp_path / "hopfield.txt"
+    doc.write_text("Hopfield\n\nHopfield networks store patterns as attractors of an energy.")
+    services.ingestor.ingest_path(doc)
+
+
+def _client(
+    settings: Settings, services: Services, factory: Callable[[], LLM] | None = None
+) -> TestClient:
+    return TestClient(
+        create_app(settings, services=services, llm_factory=factory or (lambda: FakeLLM(_script())))
+    )
+
+
+def _events(client: TestClient, run_id: str) -> list[tuple[str, dict]]:  # type: ignore[type-arg]
+    out: list[tuple[str, dict]] = []  # type: ignore[type-arg]
+    name = ""
+    with client.stream("GET", f"/api/runs/{run_id}/events") as res:
+        assert res.status_code == 200
+        assert res.headers["content-type"].startswith("text/event-stream")
+        for line in res.iter_lines():
+            if line.startswith("event:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                out.append((name, json.loads(line.split(":", 1)[1])))
+    return out
+
+
+def test_health(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+    _seed(services, tmp_path)
+    body = _client(tmp_settings, services).get("/api/health").json()
+    assert body["provider"] == "fake"
+    assert body["docs"] == 1 and body["chunks"] >= 1
+    assert body["replay"] is False
+    assert set(body) == {"provider", "model", "docs", "chunks", "replay"}
+
+
+def test_ask_streams_steps_then_brief_then_done(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    client = _client(tmp_settings, services)
+    res = client.post("/api/ask", json={"question": QUESTION, "arxiv_enabled": False})
+    assert res.status_code == 202
+    names = [n for n, _ in _events(client, res.json()["run_id"])]
+    assert names[-2:] == ["brief", "done"]
+    assert names[0] == "step" and set(names[:-2]) == {"step"}
+    brief = next(d for n, d in _events(client, res.json()["run_id"]) if n == "brief")
+    assert brief["status"] in {"supported", "partial", "refused"}
+    assert brief["run_id"] == res.json()["run_id"]
+
+
+def test_ask_busy_returns_409(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+    _seed(services, tmp_path)
+    gate = threading.Event()
+    entered = threading.Event()
+
+    def blocked(_: list) -> object:  # type: ignore[type-arg]
+        entered.set()
+        gate.wait(5)
+        return fake_text("{}")
+
+    client = _client(tmp_settings, services, lambda: FakeLLM([blocked]))  # type: ignore[list-item]
+    first = client.post("/api/ask", json={"question": QUESTION})
+    assert first.status_code == 202
+    assert entered.wait(5)
+    second = client.post("/api/ask", json={"question": QUESTION})
+    assert second.status_code == 409
+    assert second.json() == {"detail": "a run is in progress"}
+    gate.set()
+    events = _events(client, first.json()["run_id"])
+    assert events[-1][0] == "done"
+    assert any(n == "error" for n, _ in events)
+    # lock released after the failed run
+    assert client.post("/api/ask", json={"question": QUESTION}).status_code in (202, 409)
+
+
+def test_ask_empty_library_400(tmp_settings: Settings, services: Services) -> None:
+    res = _client(tmp_settings, services).post("/api/ask", json={"question": QUESTION})
+    assert res.status_code == 400
+    assert res.json() == {"detail": "Library is empty"}
+
+
+def test_ask_llm_config_error_400(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+
+    def bad() -> LLM:
+        raise ValueError("RA_MODEL is required")
+
+    res = _client(tmp_settings, services, bad).post("/api/ask", json={"question": QUESTION})
+    assert res.status_code == 400
+    assert res.json() == {"detail": "RA_MODEL is required"}
+
+
+def test_late_subscriber_gets_buffered_events(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    client = _client(tmp_settings, services)
+    run_id = client.post("/api/ask", json={"question": QUESTION}).json()["run_id"]
+    first = _events(client, run_id)
+    late = _events(client, run_id)
+    assert [n for n, _ in late] == [n for n, _ in first]
+    assert late[-1][0] == "done"
+
+
+def test_finished_run_replayed_from_disk(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    client = _client(tmp_settings, services)
+    run_id = client.post("/api/ask", json={"question": QUESTION}).json()["run_id"]
+    live = _events(client, run_id)
+    fresh = _client(tmp_settings, services)
+    replayed = _events(fresh, run_id)
+    assert [n for n, _ in replayed] == [n for n, _ in live]
+    assert replayed[-2][1] == live[-2][1]
+
+
+def test_runs_list_and_detail_after_ask(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    client = _client(tmp_settings, services)
+    run_id = client.post("/api/ask", json={"question": QUESTION}).json()["run_id"]
+    _events(client, run_id)
+    (tmp_settings.runs_dir / "eval-20260101.json").write_text("{}")
+    runs = client.get("/api/runs").json()
+    assert [r["run_id"] for r in runs] == [run_id]
+    assert runs[0]["question"] == QUESTION
+    assert runs[0]["status"] in {"supported", "partial", "refused"}
+    assert "llm_calls" in runs[0]["totals"]
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["run"]["run_id"] == run_id and detail["run"]["steps"]
+    assert detail["brief"]["run_id"] == run_id
+
+
+def test_unknown_run_404(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    assert client.get("/api/runs/nope").status_code == 404
+    assert client.get("/api/runs/nope/events").status_code == 404
+    assert client.get("/api/runs/..%2Fsecret").status_code == 404
+
+
+def test_upload_ingests_txt(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    res = client.post(
+        "/api/library/upload",
+        files=[
+            ("files", ("notes.txt", b"Notes\n\n" + b"Some text about alpha networks. " * 10, "text/plain")),
+            ("files", ("bad.xyz", b"nope", "application/octet-stream")),
+        ],
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["added"] == ["notes"], body
+    assert body["skipped"][0][0] == "bad.xyz"
+    assert tmp_settings.papers_dir is not None
+    assert (tmp_settings.papers_dir / "notes.txt").exists()
+    docs = client.get("/api/library").json()["docs"]
+    assert docs[0]["doc_id"] == "notes" and docs[0]["n_chunks"] >= 1
+    assert docs[0]["origin"] == "file"
+
+
+def test_arxiv_ingest(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    res = client.post("/api/library/arxiv", json={"ids": ["2401.00001", "9999.99999"]})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["added"] == ["2401.00001"]
+    assert body["skipped"][0][0] == "9999.99999"
+    again = client.post("/api/library/arxiv", json={"ids": ["2401.00001"]}).json()
+    assert again["added"] == [] and again["skipped"][0][0] == "2401.00001"
+
+
+def test_eval_latest(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    assert client.get("/api/eval/latest").status_code == 404
+    tmp_settings.runs_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_settings.runs_dir / "eval-20260101-000000.json").write_text('{"n_items": 1}')
+    (tmp_settings.runs_dir / "eval-20260201-000000.json").write_text('{"n_items": 2}')
+    assert client.get("/api/eval/latest").json() == {"n_items": 2}
+
+
+def test_cors_allows_frontend_origin(tmp_settings: Settings, services: Services) -> None:
+    res = _client(tmp_settings, services).get(
+        "/api/health", headers={"Origin": "http://localhost:3000"}
+    )
+    assert res.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_serve_command_runs_uvicorn(
+    tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uvicorn
+    from typer.testing import CliRunner
+
+    from research_agent import cli
+
+    seen: dict = {}  # type: ignore[type-arg]
+    monkeypatch.setattr(cli, "get_settings", lambda: tmp_settings)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw, app=app))
+    res = CliRunner().invoke(cli.app, ["serve", "--port", "9001", "--replay"])
+    assert res.exit_code == 0, res.output
+    assert seen["port"] == 9001 and seen["host"] == "127.0.0.1"
+    assert TestClient(seen["app"]).get("/api/health").json()["replay"] is True

@@ -11,7 +11,9 @@ from research_agent.llm.cache import CachedLLM
 from research_agent.llm.factory import make_llm
 from research_agent.llm.openai_compat import OpenAICompatLLM
 
-TOOL = ToolSpec(name="search_library", description="d", parameters={"type": "object", "properties": {}})
+TOOL = ToolSpec(
+    name="search_library", description="d", parameters={"type": "object", "properties": {}}
+)
 
 
 class StatusError(Exception):
@@ -38,7 +40,9 @@ def test_openai_compat_maps_tools() -> None:
 
     def create(**kw: Any) -> SimpleNamespace:
         captured.update(kw)
-        tc = SimpleNamespace(id="c1", function=SimpleNamespace(name="search_library", arguments='{"query": "q"}'))
+        tc = SimpleNamespace(
+            id="c1", function=SimpleNamespace(name="search_library", arguments='{"query": "q"}')
+        )
         return oa_response(None, [tc])
 
     llm = OpenAICompatLLM("m", "http://x", "k", client=oa_client(create))
@@ -102,7 +106,9 @@ def test_openai_gives_up_after_max_retries() -> None:
     def create(**kw: Any) -> SimpleNamespace:
         raise StatusError(500)
 
-    llm = OpenAICompatLLM("m", "http://x", "k", max_retries=2, client=oa_client(create), sleep=sleeps.append)
+    llm = OpenAICompatLLM(
+        "m", "http://x", "k", max_retries=2, client=oa_client(create), sleep=sleeps.append
+    )
     with pytest.raises(LLMError):
         llm.chat([Message(role="user", content="u")])
     assert sleeps == [1, 2]
@@ -125,7 +131,9 @@ def test_anthropic_maps_system_and_tool_result() -> None:
         return SimpleNamespace(
             content=[
                 SimpleNamespace(type="text", text="hello"),
-                SimpleNamespace(type="tool_use", id="tu1", name="search_library", input={"query": "q"}),
+                SimpleNamespace(
+                    type="tool_use", id="tu1", name="search_library", input={"query": "q"}
+                ),
             ],
             usage=SimpleNamespace(input_tokens=3, output_tokens=4),
             model="claude-x",
@@ -136,14 +144,23 @@ def test_anthropic_maps_system_and_tool_result() -> None:
     msgs = [
         Message(role="system", content="be brief"),
         Message(role="user", content="u"),
-        Message(role="assistant", content="thinking", tool_calls=[ToolCall(id="tu0", name="t", arguments={"a": 1})]),
+        Message(
+            role="assistant",
+            content="thinking",
+            tool_calls=[ToolCall(id="tu0", name="t", arguments={"a": 1})],
+        ),
         Message(role="tool", content="res", tool_call_id="tu0"),
     ]
     r = llm.chat(msgs, tools=[TOOL], json_schema={"type": "object"})
     assert "be brief" in captured["system"]
     assert "Respond with only a JSON object matching this schema" in captured["system"]
     assert all(m["role"] != "system" for m in captured["messages"])
-    assert captured["messages"][1]["content"][-1] == {"type": "tool_use", "id": "tu0", "name": "t", "input": {"a": 1}}
+    assert captured["messages"][1]["content"][-1] == {
+        "type": "tool_use",
+        "id": "tu0",
+        "name": "t",
+        "input": {"a": 1},
+    }
     last = captured["messages"][-1]
     assert last["role"] == "user"
     assert last["content"] == [{"type": "tool_result", "tool_use_id": "tu0", "content": "res"}]
@@ -160,8 +177,97 @@ def test_factory(tmp_settings: Settings, tmp_path: Path) -> None:
         make_llm(Settings(data_dir=tmp_path, provider="openai_compat"))
     with pytest.raises(ValueError, match="RA_API_KEY"):
         make_llm(Settings(data_dir=tmp_path, provider="openai_compat", model="m"))
-    s = Settings(data_dir=tmp_path, provider="openai_compat", model="m", api_key="k", base_url="http://x")  # type: ignore[arg-type]
+    s = Settings(
+        data_dir=tmp_path, provider="openai_compat", model="m", api_key="k", base_url="http://x"
+    )  # type: ignore[arg-type]
     llm = make_llm(s)
     assert isinstance(llm, CachedLLM) and llm.model == "m"
     s2 = Settings(data_dir=tmp_path, provider="anthropic", model="m", api_key="k")  # type: ignore[arg-type]
     assert isinstance(make_llm(s2, replay=True), CachedLLM)
+
+
+def _tool_call(arguments: str | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id="c1", function=SimpleNamespace(name="search_library", arguments=arguments)
+    )
+
+
+@pytest.mark.parametrize("raw", ['{"query": "tru', "null", "[1, 2]"])
+def test_openai_malformed_tool_arguments(raw: str) -> None:
+    llm = OpenAICompatLLM(
+        "m", None, "k", client=oa_client(lambda **kw: oa_response("", [_tool_call(raw)]))
+    )
+    r = llm.chat([Message(role="user", content="u")], tools=[TOOL])
+    assert r.tool_calls == [
+        ToolCall(id="c1", name="search_library", arguments={"__invalid_json__": raw})
+    ]
+
+
+def test_openai_empty_choices_is_llm_error() -> None:
+    empty = SimpleNamespace(choices=[], usage=None, model="m")
+    llm = OpenAICompatLLM("m", None, "k", client=oa_client(lambda **kw: empty))
+    with pytest.raises(LLMError):
+        llm.chat([Message(role="user", content="u")])
+
+
+def test_anthropic_non_dict_tool_input() -> None:
+    def create(**kw: Any) -> SimpleNamespace:
+        block = SimpleNamespace(type="tool_use", id="tu1", name="search_library", input='{"q": ')
+        return SimpleNamespace(
+            content=[block],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            model="claude-x",
+        )
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    llm = AnthropicLLM("claude-x", "k", client=client)
+    r = llm.chat([Message(role="user", content="u")], tools=[TOOL])
+    assert r.tool_calls[0].arguments == {"__invalid_json__": '{"q": '}
+
+
+def test_openai_400_mentioning_tool_role_is_not_tools_unsupported() -> None:
+    def create(**kw: Any) -> SimpleNamespace:
+        raise StatusError(400, "messages with role 'tool' must follow a message with tool_calls")
+
+    llm = OpenAICompatLLM("m", "http://x", "k", client=oa_client(create))
+    with pytest.raises(LLMError) as exc:
+        llm.chat([Message(role="user", content="u")], tools=[TOOL])
+    assert not isinstance(exc.value, ToolsUnsupported)
+
+
+def test_anthropic_skips_empty_assistant_turn() -> None:
+    from research_agent.llm.anthropic_llm import _to_anthropic
+
+    _, out = _to_anthropic(
+        [
+            Message(role="user", content="u"),
+            Message(role="assistant", content=""),
+            Message(role="user", content="v"),
+        ]
+    )
+    assert all(m["role"] != "assistant" for m in out)
+
+
+def test_anthropic_retries_without_temperature() -> None:
+    import anthropic
+
+    class Rejected(anthropic.BadRequestError):
+        def __init__(self, message: str) -> None:
+            Exception.__init__(self, message)
+
+    calls: list[dict[str, Any]] = []
+
+    def create(**kw: Any) -> SimpleNamespace:
+        calls.append(dict(kw))
+        if "temperature" in kw:
+            raise Rejected("temperature is deprecated for this model")
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text="ok")],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            model="claude-x",
+        )
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    r = AnthropicLLM("claude-x", "k", client=client).chat([Message(role="user", content="u")])
+    assert r.text == "ok"
+    assert "temperature" in calls[0] and "temperature" not in calls[1]

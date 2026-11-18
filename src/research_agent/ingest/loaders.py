@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 MIN_CHARS = 50
 
@@ -43,8 +44,14 @@ def _load_pdf(path: Path) -> LoadedDoc:
 
     with pymupdf.open(path) as doc:
         meta_title = (doc.metadata or {}).get("title") or ""
-        pages = [(i + 1, page.get_text()) for i, page in enumerate(doc)]
+        pages = [(i + 1, _page_text(page)) for i, page in enumerate(doc)]
     return _finish(path, meta_title.strip() or None, pages)
+
+
+def _page_text(page: Any) -> str:
+    # get_text() emits no blank lines; join layout blocks so chunking sees paragraphs
+    blocks = page.get_text("blocks", sort=True)
+    return "\n\n".join(b[4].strip() for b in blocks if b[6] == 0 and b[4].strip())
 
 
 def _load_docx(path: Path) -> LoadedDoc:
@@ -68,4 +75,3 @@ def load_document(path: Path) -> LoadedDoc:
     if suffix in (".txt", ".md"):
         return _load_text(path)
     raise UnsupportedFormat(f"unsupported file type: {suffix or path.name}")
-
