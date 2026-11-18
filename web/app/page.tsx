@@ -1,23 +1,62 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import BriefPanel from "@/components/BriefPanel";
-import CrewTimeline from "@/components/CrewTimeline";
+import { useEffect, useState } from "react";
+import RunView from "@/components/RunView";
 import Toast, { useToast } from "@/components/Toast";
 import { ApiError, ask, getHealth } from "@/lib/api";
+import { AGENT_STYLE, AgentDot, CREW } from "@/lib/agents";
 import { useRunStream } from "@/lib/hooks";
 
-const EXAMPLE =
-  "Has anyone combined predictive coding with continual learning to reduce catastrophic forgetting?";
+// Demo questions from the eval set (eval/datasets/demo.yaml).
+const SUGGESTED = [
+  { id: "pc-cl-combined", text: "Has anyone combined predictive coding with continual learning to reduce catastrophic forgetting?" },
+  { id: "ewc-vs-si", text: "Compare how EWC and Synaptic Intelligence compute parameter importance." },
+  { id: "crag-actions", text: "What actions can the retrieval evaluator in Corrective RAG trigger?" },
+  { id: "neg-mamba", text: "How does the Mamba selective state space model make its parameters input-dependent?" },
+];
+
+function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? "bg-accent" : "bg-line-strong"}`}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+            checked ? "translate-x-4" : ""
+          }`}
+        />
+      </button>
+      <span className="text-sm">
+        <span className="font-medium">{label}</span>
+        <span className="ml-2 hidden text-muted sm:inline">{hint}</span>
+      </span>
+    </label>
+  );
+}
 
 export default function AskPage() {
   const [question, setQuestion] = useState("");
+  const [asked, setAsked] = useState("");
   const [arxiv, setArxiv] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stream = useRunStream();
   const toast = useToast();
-  const briefRef = useRef<HTMLDivElement>(null);
 
   const live = submitting || stream.phase === "live";
   const started = stream.phase !== "idle";
@@ -40,14 +79,12 @@ export default function AskPage() {
     };
   }, [start]);
 
-  useEffect(() => {
-    if (stream.brief) briefRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [stream.brief]);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const q = question.trim();
+  async function submit(e?: React.FormEvent, text?: string) {
+    e?.preventDefault();
+    const q = (text ?? question).trim();
     if (!q || live) return;
+    setQuestion(q);
+    setAsked(q);
     setSubmitting(true);
     setNotice(null);
     try {
@@ -55,9 +92,7 @@ export default function AskPage() {
       stream.start(run_id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setNotice(
-          "Another run is already in progress, so this question was not started. Showing the running one.",
-        );
+        setNotice("Another run is already in progress, so this question was not started. Showing the running one.");
         try {
           const h = await getHealth();
           if (h.active_run_id) stream.start(h.active_run_id);
@@ -72,18 +107,56 @@ export default function AskPage() {
     }
   }
 
+  if (started) {
+    return (
+      <>
+        {notice && stream.phase !== "done" && (
+          <p role="status" className="mb-4 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-sm text-warn">
+            {notice}
+          </p>
+        )}
+        <RunView
+          question={asked || stream.brief?.question || "Research run"}
+          steps={stream.steps}
+          brief={stream.brief}
+          live={stream.phase === "live"}
+          elapsedMs={stream.phase === "live" ? stream.elapsedMs : undefined}
+          error={stream.error}
+          actions={
+            <button
+              type="button"
+              onClick={() => {
+                stream.reset();
+                setAsked("");
+                setQuestion("");
+                setNotice(null);
+              }}
+              disabled={stream.phase === "live"}
+              className="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              New question
+            </button>
+          }
+        />
+        <Toast message={toast.message} onDismiss={toast.dismiss} />
+      </>
+    );
+  }
+
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Ask the crew</h1>
-        <p className="text-sm text-muted">
-          Six agents plan, search, compare, write and check a cited brief.
+    <div className="mx-auto max-w-3xl pt-2 md:pt-8">
+      <div className="text-center">
+        <h1 className="text-balance text-3xl font-semibold tracking-tight md:text-4xl">
+          What do you want to know?
+        </h1>
+        <p className="mx-auto mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
+          Six agents plan, search your papers, write a cited brief, and a Critic checks every claim.
         </p>
       </div>
 
       <form
-        onSubmit={submit}
-        className="rounded-xl border border-line bg-surface p-4 shadow-sm"
+        onSubmit={(e) => submit(e)}
+        className="mt-8 rounded-2xl border border-line bg-surface p-3 shadow-sm transition-shadow focus-within:border-accent/60 focus-within:shadow-md"
       >
         <label htmlFor="question" className="sr-only">
           Research question
@@ -93,61 +166,71 @@ export default function AskPage() {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(e);
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void submit();
+            }
           }}
           rows={3}
-          placeholder="Ask a research question..."
-          className="w-full resize-y rounded-lg border border-line bg-background px-3 py-2 text-sm placeholder:text-muted"
+          autoFocus
+          placeholder="Ask a research question…"
+          className="w-full resize-none rounded-xl bg-transparent px-3 py-2.5 text-[17px] leading-relaxed placeholder:text-muted focus:outline-none"
         />
-        <div className="mt-3 flex flex-wrap items-center gap-4">
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={arxiv}
-              onChange={(e) => setArxiv(e.target.checked)}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            Search arXiv
-          </label>
-          <button
-            type="button"
-            onClick={() => setQuestion(EXAMPLE)}
-            className="text-sm text-accent hover:underline"
-          >
-            Use example question
-          </button>
+        <div className="flex flex-wrap items-center gap-3 border-t border-line px-1 pt-3">
+          <Toggle
+            checked={arxiv}
+            onChange={setArxiv}
+            label="Search arXiv"
+            hint="lets the Scout fetch papers not in your library"
+          />
           <button
             type="submit"
             disabled={live || !question.trim()}
-            className="ml-auto rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-white transition-opacity enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 dark:text-black"
+            className="ml-auto inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-sm font-semibold text-accent-fg transition-opacity enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {live ? "Running..." : "Run"}
+            {live ? "Starting…" : "Ask the crew"}
+            <span aria-hidden>↵</span>
           </button>
         </div>
       </form>
 
-      {notice && stream.phase !== "done" && (
-        <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 px-4 py-2 text-sm text-warn">
+      {notice && (
+        <p role="status" className="mt-4 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-sm text-warn">
           {notice}
         </p>
       )}
 
-      {stream.error && (
-        <p role="alert" className="rounded-lg border border-bad/30 bg-bad/10 px-4 py-2 text-sm text-bad">
-          Run failed: {stream.error}
-        </p>
-      )}
+      <section aria-label="Suggested questions" className="mt-8">
+        <h2 className="eyebrow mb-3 text-center">Try one of these</h2>
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {SUGGESTED.map((s) => (
+            <li key={s.id}>
+              <button
+                type="button"
+                onClick={() => setQuestion(s.text)}
+                className="h-full w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] leading-snug text-foreground/90 transition-colors hover:border-accent/50 hover:bg-surface-2"
+              >
+                {s.text}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
 
-      {started && (
-        <CrewTimeline
-          steps={stream.steps}
-          live={stream.phase === "live"}
-          elapsedMs={stream.elapsedMs}
-        />
-      )}
-      <div ref={briefRef} className="scroll-mt-4">
-        {stream.brief && <BriefPanel brief={stream.brief} />}
-      </div>
+      <section aria-label="How it works" className="mt-14 border-t border-line pt-8">
+        <h2 className="eyebrow mb-5 text-center">How it works</h2>
+        <ol className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
+          {CREW.map((a) => (
+            <li key={a} className="flex gap-2.5">
+              <AgentDot agent={a} className="mt-[7px] !h-2.5 !w-2.5" />
+              <div>
+                <p className="text-sm font-medium">{AGENT_STYLE[a].label}</p>
+                <p className="text-[13px] leading-snug text-muted">{AGENT_STYLE[a].role}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       <Toast message={toast.message} onDismiss={toast.dismiss} />
     </div>

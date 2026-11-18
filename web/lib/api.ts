@@ -13,7 +13,11 @@ export const USE_FIXTURES = process.env.NEXT_PUBLIC_USE_FIXTURES === "1";
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export const REPLAY_INTERVAL_MS = 300;
+/** Pause before the next replayed step: real gap scaled down, within sane bounds. */
+export function replayGapMs(cur: Step, next: Step | undefined): number {
+  if (!next) return 0;
+  return Math.min(2000, Math.max(200, (next.started_at - cur.started_at) * 250));
+}
 const MAX_RECONNECTS = 2;
 
 export class ApiError extends Error {
@@ -50,7 +54,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fx = {
   health: async () => (await import("../fixtures/health")).default,
   runs: async () => (await import("../fixtures/runs")).default,
-  detail: async () => (await import("../fixtures/run-detail")).default,
+  details: async () => (await import("../fixtures/runs")).details,
   library: async () => (await import("../fixtures/library")).default,
   eval: async () => (await import("../fixtures/eval-latest")).default,
 };
@@ -67,24 +71,9 @@ export async function listRuns(): Promise<RunSummary[]> {
 
 export async function getRun(runId: string): Promise<RunDetail> {
   if (USE_FIXTURES) {
-    const [runsFx, fxDetail] = await Promise.all([fx.runs(), fx.detail()]);
-    const summary = runsFx.find((r) => r.run_id === runId);
-    if (!summary) throw new ApiError(404, "run not found");
-    if (runId === fxDetail.run.run_id) return fxDetail;
-    // other fixture runs reuse the detail payload under their own header
-    return {
-      run: {
-        ...fxDetail.run,
-        run_id: runId,
-        question: summary.question,
-        created_at: summary.created_at,
-        totals: summary.totals,
-      },
-      brief: summary.status
-        ? { ...fxDetail.brief!, run_id: runId, question: summary.question, status: summary.status }
-        : null,
-      running: false,
-    };
+    const found = (await fx.details()).find((d) => d.run.run_id === runId);
+    if (!found) throw new ApiError(404, "run not found");
+    return found;
   }
   return request<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`);
 }
@@ -95,7 +84,9 @@ export async function ask(
 ): Promise<{ run_id: string }> {
   if (USE_FIXTURES) {
     await sleep(150);
-    return { run_id: (await fx.detail()).run.run_id };
+    const all = await fx.details();
+    // The BERT question has its own recorded run (it uses the Scout); anything else replays the library-only run.
+    return { run_id: (/bert/i.test(question) ? all[0] : all[1]).run.run_id };
   }
   return request<{ run_id: string }>("/api/ask", {
     method: "POST",
@@ -149,7 +140,7 @@ export async function getEvalLatest(): Promise<EvalReport> {
 
 /** Subscribe to a run's events. Returns an unsubscribe function. */
 export function subscribeRun(runId: string, h: StreamHandlers): () => void {
-  if (USE_FIXTURES) return mockStream(h);
+  if (USE_FIXTURES) return mockStream(runId, h);
 
   const es = new EventSource(
     `${API_URL}/api/runs/${encodeURIComponent(runId)}/events`,
@@ -207,24 +198,30 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
   };
 }
 
-function mockStream(h: StreamHandlers): () => void {
+/** Replay a recorded run, with gaps scaled down from the real timings. */
+function mockStream(runId: string, h: StreamHandlers): () => void {
   let stopped = false;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  fx.detail().then(({ run, brief }) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  fx.details().then((all) => {
     if (stopped) return;
+    const found = all.find((d) => d.run.run_id === runId) ?? all[0];
+    const { run, brief } = found;
     let i = 0;
-    timer = setInterval(() => {
+    const tick = () => {
+      if (stopped) return;
       if (i < run.steps.length) {
-        h.onStep?.(run.steps[i++]);
+        const s = run.steps[i++];
+        h.onStep?.(s);
+        timer = setTimeout(tick, replayGapMs(s, run.steps[i]));
         return;
       }
-      clearInterval(timer);
       if (brief) h.onBrief?.(brief);
       h.onDone?.();
-    }, REPLAY_INTERVAL_MS);
+    };
+    timer = setTimeout(tick, 400);
   });
   return () => {
     stopped = true;
-    clearInterval(timer);
+    clearTimeout(timer);
   };
 }

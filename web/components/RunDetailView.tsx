@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import BriefPanel from "@/components/BriefPanel";
-import CrewTimeline from "@/components/CrewTimeline";
-import { REPLAY_INTERVAL_MS, getRun } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import RunView from "@/components/RunView";
+import { getRun, replayGapMs } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useFetch, useRunStream } from "@/lib/hooks";
 
@@ -21,19 +20,31 @@ export default function RunDetailView({ runId }: { runId: string }) {
   useEffect(() => {
     if (running && (stream.phase === "done" || stream.phase === "error")) reload();
   }, [running, stream.phase, reload]);
-  // null = show everything; a number = replay in progress
+
+  // null = show everything; a number = how many steps a replay has revealed
   const [shown, setShown] = useState<number | null>(null);
-  const total = data?.run.steps.length ?? 0;
+  // /runs/<id>?replay=1 opens straight into a replay (handy for demos).
+  const autoReplayed = useRef(false);
+  useEffect(() => {
+    if (autoReplayed.current || !data || data.running) return;
+    autoReplayed.current = true;
+    if (new URLSearchParams(window.location.search).get("replay") !== "1") return;
+    const id = setTimeout(() => setShown(0), 0);
+    return () => clearTimeout(id);
+  }, [data]);
+  const steps = data?.run.steps;
+  const total = steps?.length ?? 0;
 
   useEffect(() => {
-    if (shown === null) return;
+    if (shown === null || !steps) return;
     if (shown >= total) {
-      const id = setTimeout(() => setShown(null), 0);
+      const id = setTimeout(() => setShown(null), 600);
       return () => clearTimeout(id);
     }
-    const id = setTimeout(() => setShown(shown + 1), REPLAY_INTERVAL_MS);
+    const wait = shown === 0 ? 350 : replayGapMs(steps[shown - 1], steps[shown]);
+    const id = setTimeout(() => setShown(shown + 1), wait);
     return () => clearTimeout(id);
-  }, [shown, total]);
+  }, [shown, total, steps]);
 
   if (loading) return <p className="text-sm text-muted">Loading...</p>;
   if (error || !data) {
@@ -50,59 +61,39 @@ export default function RunDetailView({ runId }: { runId: string }) {
   }
 
   const { run } = data;
-  const brief = running ? stream.brief : data.brief;
   const replaying = shown !== null;
   const liveSteps = stream.steps.length ? stream.steps : run.steps;
-  const steps = running ? liveSteps : replaying ? run.steps.slice(0, shown) : run.steps;
+  const visible = running ? liveSteps : replaying ? run.steps.slice(0, shown) : run.steps;
 
   return (
-    <div className="space-y-5">
-      <div>
-        <Link href="/runs" className="text-xs text-muted hover:text-foreground">
-          &larr; All runs
-        </Link>
-        <div className="mt-1 flex flex-wrap items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-semibold leading-snug tracking-tight">
-              {run.question}
-            </h1>
-            <p className="font-mono text-xs text-muted">
-              {run.run_id} · {fmtDate(run.created_at)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShown(0)}
-            disabled={replaying || running}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-2 disabled:opacity-40"
-          >
-            {running ? "Running..." : replaying ? "Replaying..." : "Replay"}
-          </button>
+    <RunView
+      question={run.question}
+      steps={visible}
+      brief={running ? stream.brief : replaying ? null : data.brief}
+      live={replaying || running}
+      elapsedMs={running ? stream.elapsedMs : undefined}
+      error={running ? stream.error : null}
+      meta={
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <Link href="/runs" className="hover:text-foreground">
+            &larr; All runs
+          </Link>
+          <span aria-hidden>·</span>
+          <span>{fmtDate(run.created_at)}</span>
+          <span aria-hidden>·</span>
+          <span className="font-mono">{run.run_id}</span>
         </div>
-      </div>
-
-      <CrewTimeline
-        steps={steps}
-        live={replaying || running}
-        elapsedMs={running ? stream.elapsedMs : wallMs(steps)}
-      />
-      {running && stream.error && (
-        <p role="alert" className="text-sm text-bad">
-          Run failed: {stream.error}
-        </p>
-      )}
-      {brief && !replaying && <BriefPanel brief={brief} />}
-      {!brief && !replaying && !running && (
-        <p className="text-sm text-muted">This run has no brief (it may have failed).</p>
-      )}
-    </div>
+      }
+      actions={
+        <button
+          type="button"
+          onClick={() => setShown(0)}
+          disabled={replaying || running}
+          className="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-40"
+        >
+          {running ? "Running..." : replaying ? "Replaying..." : "▶ Replay"}
+        </button>
+      }
+    />
   );
-}
-
-/** Wall-clock span of the steps; summing latencies double-counts nested spans. */
-function wallMs(steps: { started_at: number; latency_ms: number }[]): number {
-  if (!steps.length) return 0;
-  const start = Math.min(...steps.map((s) => s.started_at));
-  const end = Math.max(...steps.map((s) => s.started_at + s.latency_ms / 1000));
-  return (end - start) * 1000;
 }
