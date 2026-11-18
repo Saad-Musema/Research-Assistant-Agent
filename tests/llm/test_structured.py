@@ -45,7 +45,9 @@ def test_chat_structured_fails_after_repair() -> None:
 
 
 def test_parse_json_action() -> None:
-    call = parse_json_action('```json\n{"action": "search_library", "arguments": {"query": "q"}}\n```')
+    call = parse_json_action(
+        '```json\n{"action": "search_library", "arguments": {"query": "q"}}\n```'
+    )
     assert call is not None
     assert call.name == "search_library"
     assert call.arguments == {"query": "q"}

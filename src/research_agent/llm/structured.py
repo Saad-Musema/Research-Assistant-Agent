@@ -77,7 +77,10 @@ def chat_structured[T: BaseModel](
         Message(role="assistant", content=resp.text),
         Message(
             role="user",
-            content=f"Your reply was invalid: {err}\nRespond again with only a valid JSON object matching the schema.",
+            content=(
+                f"Your reply was invalid: {err}\n"
+                "Respond again with only a valid JSON object matching the schema."
+            ),
         ),
     ]
     resp = llm.chat(repair, json_schema=json_schema, temperature=temperature)

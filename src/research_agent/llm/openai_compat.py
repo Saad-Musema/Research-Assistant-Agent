@@ -25,6 +25,21 @@ def _parse_arguments(raw: str | None) -> dict[str, Any]:
     return args if isinstance(args, dict) else {INVALID_ARGS_KEY: raw}
 
 
+_TOOLS_UNSUPPORTED_PHRASES = (
+    "does not support tools",
+    "does not support function",
+    "tools is not supported",
+    "tools are not supported",
+    "tool_choice",
+    "function calling is not supported",
+)
+
+
+def _mentions_tool_unsupported(message: str) -> bool:
+    low = message.lower()
+    return any(p in low for p in _TOOLS_UNSUPPORTED_PHRASES)
+
+
 def _status(exc: Exception) -> int | None:
     code = getattr(exc, "status_code", None)
     return code if isinstance(code, int) else None
@@ -84,7 +99,9 @@ class OpenAICompatLLM:
             import openai
 
             # retries are handled here so backoff is uniform and testable
-            self._client = openai.OpenAI(base_url=self.base_url, api_key=self.api_key, max_retries=0)
+            self._client = openai.OpenAI(
+                base_url=self.base_url, api_key=self.api_key, max_retries=0
+            )
         return self._client
 
     def _create(self, **kwargs: Any) -> Any:
@@ -93,7 +110,11 @@ class OpenAICompatLLM:
                 return self.client.chat.completions.create(**kwargs)
             except Exception as e:
                 status = _status(e)
-                retryable = status == 429 or (status is not None and status >= 500) or _is_connection_error(e)
+                retryable = (
+                    status == 429
+                    or (status is not None and status >= 500)
+                    or _is_connection_error(e)
+                )
                 if not retryable:
                     raise
                 if attempt == self.max_retries:
@@ -115,7 +136,14 @@ class OpenAICompatLLM:
         }
         if tools:
             kwargs["tools"] = [
-                {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
                 for t in tools
             ]
         if json_schema is not None:
@@ -130,7 +158,7 @@ class OpenAICompatLLM:
         except Exception as e:
             if _status(e) != 400:
                 raise LLMError(str(e)) from e
-            if tools and "tool" in str(e).lower():
+            if tools and _mentions_tool_unsupported(str(e)):
                 raise ToolsUnsupported(str(e)) from e
             if json_schema is None:
                 raise LLMError(str(e)) from e

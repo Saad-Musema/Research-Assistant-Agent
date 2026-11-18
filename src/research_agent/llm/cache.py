@@ -32,9 +32,7 @@ def cache_key(
 
 
 class CachedLLM:
-    def __init__(
-        self, inner: LLM, cache_dir: Path, replay: bool = False, salt: str = ""
-    ) -> None:
+    def __init__(self, inner: LLM, cache_dir: Path, replay: bool = False, salt: str = "") -> None:
         self.inner = inner
         self.salt = salt
         self.cache_dir = Path(cache_dir)
