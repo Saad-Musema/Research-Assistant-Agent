@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AGENT_STYLE } from "@/lib/agents";
+import { AGENT_STYLE, laneFor } from "@/lib/agents";
 import { describeStep, fmtMs, fmtTokens, stepStats } from "@/lib/format";
 import { AGENTS, type AgentName, type Step } from "@/lib/types";
 
@@ -16,7 +16,7 @@ function Counter({ label, value }: { label: string; value: string }) {
 
 function StepCard({ step, agent }: { step: Step; agent: AgentName }) {
   const [open, setOpen] = useState(false);
-  const { title, detail } = describeStep(step);
+  const { title, detail, tags } = describeStep(step);
   const isError = step.kind === "error";
   return (
     <div
@@ -33,6 +33,16 @@ function StepCard({ step, agent }: { step: Step; agent: AgentName }) {
         <span className="flex items-center gap-2 text-xs">
           <span className="font-mono text-muted">#{step.idx}</span>
           <span className={`font-semibold ${isError ? "text-bad" : ""}`}>{title}</span>
+          {tags.map((t) => (
+            <span
+              key={t}
+              className={`rounded border px-1 text-[10px] leading-4 ${
+                t === "cached" ? "border-ok/40 text-ok" : "border-line text-muted"
+              }`}
+            >
+              {t}
+            </span>
+          ))}
           <span className="ml-auto text-muted tabular-nums">
             {fmtMs(step.latency_ms)}
             {step.usage &&
@@ -73,7 +83,7 @@ export default function CrewTimeline({
   const stats = stepStats(steps);
   const lastIdx = steps.length ? steps[steps.length - 1].idx : -1;
   const activeAgent = live && steps.length
-    ? steps[steps.length - 1].agent
+    ? laneFor(steps[steps.length - 1].agent)
     : null;
 
   return (
@@ -98,7 +108,7 @@ export default function CrewTimeline({
       </header>
       <ol className="divide-y divide-line">
         {AGENTS.map((agent) => {
-          const mine = steps.filter((s) => s.agent === agent);
+          const mine = steps.filter((s) => laneFor(s.agent) === agent);
           const style = AGENT_STYLE[agent];
           return (
             <li key={agent} className="flex gap-3 px-4 py-2.5">

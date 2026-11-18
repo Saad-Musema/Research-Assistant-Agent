@@ -12,3 +12,8 @@ export const AGENT_STYLE: Record<
   writer: { label: "Writer", dot: "bg-writer", text: "text-writer", border: "border-l-writer", tint: "bg-writer/10" },
   critic: { label: "Critic", dot: "bg-critic", text: "text-critic", border: "border-l-critic", tint: "bg-critic/10" },
 };
+
+/** Lane for a step's agent; planner and unknown agents fall back to the supervisor. */
+export function laneFor(agent: string): AgentName {
+  return agent in AGENT_STYLE ? (agent as AgentName) : "supervisor";
+}
