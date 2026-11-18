@@ -146,7 +146,8 @@ def _render_eval(report: EvalReport) -> None:
     console.print(
         f"latency p50/p95: {s['latency_p50_ms']:.0f} / {s['latency_p95_ms']:.0f} ms · "
         f"tokens in/out: {s['mean_input_tokens']:.0f} / {s['mean_output_tokens']:.0f} · "
-        f"errors: {s['errors']}",
+        f"errors: {s['errors']} · degraded: {s['degraded']} · "
+        f"cached: {s['cached_fraction']:.0%}",
         highlight=False,
     )
     console.print(f"Report: {report_path(report)}", highlight=False)
@@ -185,6 +186,8 @@ def eval_(
             repeats=repeats,
             concurrency=concurrency,
             arxiv_enabled=with_arxiv,
+            replay=replay,
+            dataset=str(dataset),
         )
     except ValueError as e:
         err.print(f"[red]{escape(str(e))}[/red]")

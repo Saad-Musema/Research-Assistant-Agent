@@ -1,4 +1,5 @@
 import statistics
+import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +38,9 @@ class ItemResult(BaseModel):
     latency_ms: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
+    llm_calls: int = 0
+    cached_calls: int = 0
+    degraded: str | None = None
     run_id: str | None = None
     error: str | None = None
 
@@ -58,6 +62,7 @@ def _run_one(
     arxiv_enabled: bool,
 ) -> ItemResult:
     sink: list[Evidence] = []
+    t0 = time.perf_counter()
     try:
         brief, trace_path = ask(
             settings,
@@ -67,27 +72,40 @@ def _run_one(
             arxiv_enabled=arxiv_enabled,
             evidence_sink=sink,
         )
-        totals = RunRecorder.load(trace_path).totals
+        run = RunRecorder.load(trace_path)
     except Exception as e:  # noqa: BLE001 - one failing item must not stop the eval
         return ItemResult(
-            item_id=item.id, repeat=repeat, status="error", error=f"{type(e).__name__}: {e}"
+            item_id=item.id,
+            repeat=repeat,
+            status="error",
+            refusal_correct=0.0,
+            latency_ms=(time.perf_counter() - t0) * 1000,
+            error=f"{type(e).__name__}: {e}",
         )
+    latency_ms = (time.perf_counter() - t0) * 1000
+    totals = run.totals
+    llm_steps = [s for s in run.steps if s.kind == "llm"]
     expected = set(item.expected_doc_ids)
     retrieved = {e.doc_id for e in sink if e.source == "library"}
     valid = {e.eid for e in sink}
-    cited = [c.eid for c in brief.citations]
-    has_library = any(c.source == "library" and c.eid in valid for c in brief.citations)
+    library_cites = [c for c in brief.citations if c.source == "library"]
+    correct = refusal_correct(item.answerable, brief.status, bool(library_cites))
     return ItemResult(
         item_id=item.id,
         repeat=repeat,
         status=brief.status,
         doc_recall=doc_recall(retrieved, expected),
-        citation_validity=citation_validity(cited, valid),
-        citation_precision=citation_precision({c.doc_id for c in brief.citations}, expected),
-        refusal_correct=float(refusal_correct(item.answerable, brief.status, has_library)),
-        latency_ms=float(totals.get("latency_ms", 0.0)),
+        citation_validity=citation_validity(brief.cited_eids_raw, valid),
+        citation_precision=citation_precision({c.doc_id for c in library_cites}, expected),
+        refusal_correct=float(correct and brief.degraded_reason is None),
+        latency_ms=latency_ms,
         input_tokens=int(totals.get("input_tokens", 0)),
         output_tokens=int(totals.get("output_tokens", 0)),
+        llm_calls=len(llm_steps),
+        cached_calls=sum(
+            1 for s in llm_steps if isinstance(s.output, dict) and s.output.get("cached")
+        ),
+        degraded=brief.degraded_reason,
         run_id=brief.run_id,
     )
 
@@ -95,7 +113,13 @@ def _run_one(
 def summarize(results: list[ItemResult]) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     for name in METRICS:
-        mean, std, n = aggregate([getattr(r, name) for r in results])
+        # mean within each repeat first, so std reflects run-to-run variance, not item mix
+        per_repeat: list[float | None] = []
+        for rep in sorted({r.repeat for r in results}):
+            vals = [getattr(r, name) for r in results if r.repeat == rep]
+            vals = [v for v in vals if v is not None]
+            per_repeat.append(statistics.fmean(vals) if vals else None)
+        mean, std, n = aggregate(per_repeat)
         summary[name] = {"mean": mean, "std": std, "n": n}
     ok = [r for r in results if r.error is None]
     lat = [r.latency_ms for r in ok]
@@ -104,6 +128,9 @@ def summarize(results: list[ItemResult]) -> dict[str, Any]:
     summary["mean_input_tokens"] = statistics.fmean(r.input_tokens for r in ok) if ok else 0.0
     summary["mean_output_tokens"] = statistics.fmean(r.output_tokens for r in ok) if ok else 0.0
     summary["errors"] = len(results) - len(ok)
+    summary["degraded"] = sum(1 for r in results if r.degraded is not None)
+    llm_total = sum(r.llm_calls for r in ok)
+    summary["cached_fraction"] = sum(r.cached_calls for r in ok) / llm_total if llm_total else 0.0
     for status, count in sorted(Counter(r.status for r in results).items()):
         summary[f"status_{status}"] = count
     return summary
@@ -118,6 +145,8 @@ def run_eval(
     repeats: int = 3,
     concurrency: int = 2,
     arxiv_enabled: bool = False,
+    replay: bool = False,
+    dataset: str | None = None,
 ) -> EvalReport:
     llms = [llm_factory(r) for r in range(repeats)]
     jobs = [(item, r) for r in range(repeats) for item in items]
@@ -133,6 +162,10 @@ def run_eval(
         "provider": settings.provider,
         "arxiv_enabled": arxiv_enabled,
         "concurrency": concurrency,
+        "replay": replay,
+        "temperature": settings.temperature,
+        "dataset": dataset,
+        "salt_scheme": "'' for repeat 0, 'repeat-<r>' after",
         "report_path": str(path),
     }
     report = EvalReport(
