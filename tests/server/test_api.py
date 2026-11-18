@@ -329,3 +329,16 @@ def test_upload_rejects_oversize(
         .json()
     )
     assert body["added"] == [] and "50 MB" in body["skipped"][0][1]
+
+
+def test_replay_miss_emits_friendly_error_event(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    offline = tmp_settings.model_copy(update={"provider": "openai_compat", "model": "m"})
+    client = TestClient(create_app(offline, services=services, replay=True))
+    res = client.post("/api/ask", json={"question": QUESTION, "arxiv_enabled": False})
+    assert res.status_code == 202
+    events = _events(client, res.json()["run_id"])
+    err = next(d for n, d in events if n == "error")
+    assert err["message"] == "Not in the replay cache: rerun once with network to record it."

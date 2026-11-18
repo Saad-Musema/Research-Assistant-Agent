@@ -16,7 +16,7 @@ from research_agent.app import Services, ask, build_services, fetch_arxiv_ids, l
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
 from research_agent.ingest.ingestor import IngestReport, skip_reason
-from research_agent.llm.base import LLM
+from research_agent.llm.base import LLM, ReplayMiss
 from research_agent.llm.factory import make_llm
 from research_agent.server.runs import RunHub
 from research_agent.server.schemas import (
@@ -37,6 +37,7 @@ _UPLOAD_EXTS = {".pdf", ".txt", ".md", ".docx"}
 _MAX_UPLOAD = 50 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PING_S = 15
+REPLAY_MISS_MSG = "Not in the replay cache: rerun once with network to record it."
 
 
 def _new_run_id() -> str:
@@ -150,6 +151,8 @@ def create_app(
                 run_id=run_id,
             )
             hub.push(run_id, "brief", brief.model_dump(mode="json"))
+        except ReplayMiss:
+            hub.push(run_id, "error", {"message": REPLAY_MISS_MSG})
         except Exception as e:  # noqa: BLE001
             hub.push(run_id, "error", {"message": f"{type(e).__name__}: {e}"})
         finally:

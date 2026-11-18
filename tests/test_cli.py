@@ -168,3 +168,15 @@ def test_eval_command_bad_dataset_exits_1(env: Settings, tmp_path: Path) -> None
     )
     res = runner.invoke(cli.app, ["eval", str(ds)])
     assert res.exit_code == 1 and "duplicate" in res.output
+
+
+def test_ask_replay_miss_exits_3_without_key(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    offline = env.model_copy(update={"provider": "openai_compat", "model": "m", "api_key": None})
+    monkeypatch.setattr(cli, "get_settings", lambda: offline)
+    res = runner.invoke(cli.app, ["ask", QUESTION, "--replay", "--no-arxiv"])
+    assert res.exit_code == 3, res.output
+    assert "Not in the replay cache" in res.output
+    assert "Traceback" not in res.output

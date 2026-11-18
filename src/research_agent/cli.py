@@ -20,7 +20,7 @@ from research_agent.crew.messages import Brief
 from research_agent.eval.dataset import load_dataset
 from research_agent.eval.runner import EvalReport, report_path, run_eval
 from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
-from research_agent.llm.base import ToolCall
+from research_agent.llm.base import ReplayMiss, ToolCall
 from research_agent.llm.factory import make_llm
 from research_agent.trace.html import render_run_html
 from research_agent.trace.recorder import RunRecorder
@@ -30,6 +30,7 @@ console = Console()
 err = Console(stderr=True)
 
 EMPTY_MSG = "Library is empty — run 'ra ingest <path>' or 'ra fetch-arxiv <id>' first."
+REPLAY_MISS_MSG = "Not in the replay cache: rerun once with network to record it."
 _BADGE = {"supported": "green", "partial": "yellow", "refused": "red"}
 
 
@@ -124,9 +125,13 @@ def ask(
         err.print(f"[red]{e}[/red]")
         raise typer.Exit(2) from e
     services = build_services(settings)
-    brief, trace_path = run_ask(
-        settings, question, llm=llm, services=services, arxiv_enabled=not no_arxiv
-    )
+    try:
+        brief, trace_path = run_ask(
+            settings, question, llm=llm, services=services, arxiv_enabled=not no_arxiv
+        )
+    except ReplayMiss as e:
+        err.print(REPLAY_MISS_MSG, highlight=False)
+        raise typer.Exit(3) from e
     if json_out:
         sys.stdout.write(brief.model_dump_json(indent=2) + "\n")
         return

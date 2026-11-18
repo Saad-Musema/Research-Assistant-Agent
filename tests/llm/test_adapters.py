@@ -271,3 +271,15 @@ def test_anthropic_retries_without_temperature() -> None:
     r = AnthropicLLM("claude-x", "k", client=client).chat([Message(role="user", content="u")])
     assert r.text == "ok"
     assert "temperature" in calls[0] and "temperature" not in calls[1]
+
+
+def test_factory_replay_needs_model_but_no_key(tmp_path: Path) -> None:
+    from research_agent.llm.base import ReplayMiss
+
+    s = Settings(data_dir=tmp_path, provider="openai_compat", model="m")
+    llm = make_llm(s, replay=True)
+    assert isinstance(llm, CachedLLM) and llm.model == "m"
+    with pytest.raises(ReplayMiss):
+        llm.chat([Message(role="user", content="u")])
+    with pytest.raises(ValueError, match="RA_MODEL"):
+        make_llm(Settings(data_dir=tmp_path, provider="openai_compat"), replay=True)
