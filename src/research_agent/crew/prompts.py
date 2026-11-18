@@ -25,3 +25,18 @@ You can call these tools (name: description; args JSON schema):
 
 Reply with exactly one JSON object: {{"action": <tool>, "arguments": {{...}}}} or {{"final": <summary>}}.
 """
+
+WRITER_PROMPT = """\
+You are the Writer of a research crew. Answer the question using only the evidence block below.
+Cite every factual sentence with its E-id like [E3]; cite only E-ids you were shown.
+List each factual statement as a claim with the E-ids that support it. Quote evidence only verbatim.
+Put anything the evidence does not cover in gaps. Set refused=true if the evidence does not address the question.
+Never state a confidence number or score.
+"""
+
+CRITIC_PROMPT = """\
+You are the Critic of a research crew. For each numbered claim you are given only the evidence it cites.
+Decide whether that evidence supports the claim; be strict, and mark a claim unsupported if it goes beyond the text.
+Return exactly one verdict per claim, in the same order, with the claim text, supported, and a short reason.
+For an unsupported claim, add a follow_up_query that would find supporting evidence.
+"""

@@ -1,10 +1,11 @@
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from research_agent.llm.base import LLM, LLMError, Message, ToolCall
+from research_agent.llm.base import LLM, LLMError, LLMResponse, Message, ToolCall
 
 
 def extract_json(text: str) -> dict[str, Any] | None:
@@ -57,9 +58,18 @@ def _validate[T: BaseModel](text: str, schema: type[T]) -> tuple[T | None, str]:
         return None, str(e)
 
 
-def chat_structured[T: BaseModel](llm: LLM, messages: list[Message], schema: type[T], temperature: float = 0.2) -> T:
+def chat_structured[T: BaseModel](
+    llm: LLM,
+    messages: list[Message],
+    schema: type[T],
+    temperature: float = 0.2,
+    *,
+    on_response: Callable[[LLMResponse], None] | None = None,
+) -> T:
     json_schema = schema.model_json_schema()
     resp = llm.chat(messages, json_schema=json_schema, temperature=temperature)
+    if on_response:
+        on_response(resp)
     parsed, err = _validate(resp.text, schema)
     if parsed is not None:
         return parsed
@@ -72,6 +82,8 @@ def chat_structured[T: BaseModel](llm: LLM, messages: list[Message], schema: typ
         ),
     ]
     resp = llm.chat(repair, json_schema=json_schema, temperature=temperature)
+    if on_response:
+        on_response(resp)
     parsed, err = _validate(resp.text, schema)
     if parsed is None:
         raise LLMError(f"structured output failed after repair: {err}")

@@ -1,12 +1,15 @@
 import json
 from dataclasses import dataclass
 
+from pydantic import BaseModel
+
 from research_agent.crew.messages import AgentResult, AgentTask
 from research_agent.crew.prompts import JSON_ACTION_INSTRUCTIONS
 from research_agent.crew.tools import ToolContext, ToolOutcome, ToolRegistry
 from research_agent.llm.base import LLM, LLMResponse, Message, ToolCall, ToolsUnsupported
-from research_agent.llm.structured import extract_json, parse_json_action
+from research_agent.llm.structured import chat_structured, extract_json, parse_json_action
 from research_agent.trace.recorder import RunRecorder
+from research_agent.types import Usage
 
 
 class BudgetExceeded(Exception):
@@ -29,6 +32,47 @@ class Budget:
         if self.tool_steps >= self.max_tool_steps:
             raise BudgetExceeded(f"tool step budget of {self.max_tool_steps} exhausted")
         self.tool_steps += 1
+
+
+def structured_call[T: BaseModel](
+    llm: LLM,
+    recorder: RunRecorder,
+    budget: Budget,
+    agent: str,
+    messages: list[Message],
+    schema: type[T],
+    allow_overrun: bool = False,
+) -> T:
+    """One budgeted structured LLM call; a repair attempt is charged as a further call."""
+    try:
+        budget.charge_llm()
+    except BudgetExceeded:
+        if not allow_overrun:
+            raise
+    seen = 0
+    total = Usage()
+
+    def on_response(resp: LLMResponse) -> None:
+        nonlocal seen, total
+        seen += 1
+        if seen > 1:
+            try:
+                budget.charge_llm()
+            except BudgetExceeded:
+                if not allow_overrun:
+                    raise
+        total = Usage(
+            input_tokens=total.input_tokens + resp.usage.input_tokens,
+            output_tokens=total.output_tokens + resp.usage.output_tokens,
+        )
+
+    with recorder.span("llm", agent, messages) as handle:
+        try:
+            out = chat_structured(llm, messages, schema, on_response=on_response)
+        finally:
+            handle.usage = total
+        handle.output = out.model_dump(mode="json")
+    return out
 
 
 class ToolAgent:

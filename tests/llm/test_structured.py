@@ -51,3 +51,12 @@ def test_parse_json_action() -> None:
     assert call.arguments == {"query": "q"}
     assert parse_json_action('{"final": "done"}') is None
     assert parse_json_action("plain") is None
+
+
+def test_chat_structured_on_response_called_for_initial_and_repair() -> None:
+    seen: list[str] = []
+    llm = FakeLLM([fake_text("not json"), fake_text('{"x": 3}')])
+    chat_structured(
+        llm, [Message(role="user", content="go")], M, on_response=lambda r: seen.append(r.text)
+    )
+    assert seen == ["not json", '{"x": 3}']
