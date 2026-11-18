@@ -111,7 +111,10 @@ export default function EvalPage() {
 
       <p className="text-xs text-muted">
         {model || "unknown model"} · {data.n_items} items × {data.repeats} repeat
-        {data.repeats === 1 ? "" : "s"}. Values are mean ± std over n scored runs.
+        {data.repeats === 1 ? "" : "s"}
+        {data.config?.replay ? " · replayed from cache" : ""} ·{" "}
+        {Math.round((summary.cached_fraction ?? 0) * 100)}% cached calls · {summary.degraded ?? 0}{" "}
+        degraded. Values are mean ± std across repeats.
       </p>
 
       <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-sm">

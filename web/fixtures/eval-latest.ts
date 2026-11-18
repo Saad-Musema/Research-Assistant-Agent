@@ -20,6 +20,9 @@ const fixture = {
       "latency_ms": 14200,
       "input_tokens": 11800,
       "output_tokens": 1650,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-001",
       "error": null
     },
@@ -34,6 +37,9 @@ const fixture = {
       "latency_ms": 13100,
       "input_tokens": 11500,
       "output_tokens": 1590,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-002",
       "error": null
     },
@@ -48,6 +54,9 @@ const fixture = {
       "latency_ms": 11300,
       "input_tokens": 9100,
       "output_tokens": 1480,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-003",
       "error": null
     },
@@ -62,6 +71,9 @@ const fixture = {
       "latency_ms": 12050,
       "input_tokens": 9300,
       "output_tokens": 1510,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-004",
       "error": null
     },
@@ -76,6 +88,9 @@ const fixture = {
       "latency_ms": 15800,
       "input_tokens": 12400,
       "output_tokens": 1720,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-005",
       "error": null
     },
@@ -90,6 +105,9 @@ const fixture = {
       "latency_ms": 14900,
       "input_tokens": 12100,
       "output_tokens": 1700,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-006",
       "error": null
     },
@@ -104,6 +122,9 @@ const fixture = {
       "latency_ms": 6800,
       "input_tokens": 4200,
       "output_tokens": 530,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-007",
       "error": null
     },
@@ -118,6 +139,9 @@ const fixture = {
       "latency_ms": 9900,
       "input_tokens": 6100,
       "output_tokens": 880,
+      "llm_calls": 9,
+      "cached_calls": 0,
+      "degraded": null,
       "run_id": "run-eval-008",
       "error": null
     }
@@ -145,6 +169,10 @@ const fixture = {
     },
     "latency_p50_ms": 13100,
     "latency_p95_ms": 15600,
+    "mean_input_tokens": 5200,
+    "mean_output_tokens": 840,
+    "degraded": 0,
+    "cached_fraction": 0,
     "errors": 0
   }
 } satisfies EvalReport;

@@ -265,6 +265,9 @@ export interface ItemResult {
   latency_ms: number;
   input_tokens: number;
   output_tokens: number;
+  llm_calls: number;
+  cached_calls: number;
+  degraded: string | null;
   run_id: string | null;
   error: string | null;
 }
@@ -273,7 +276,11 @@ export interface EvalSummary {
   [metric: string]: MetricStat | number;
   latency_p50_ms: number;
   latency_p95_ms: number;
+  mean_input_tokens: number;
+  mean_output_tokens: number;
   errors: number;
+  degraded: number;
+  cached_fraction: number;
 }
 
 export interface EvalReport {
