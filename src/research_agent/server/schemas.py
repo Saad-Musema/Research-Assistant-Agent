@@ -22,6 +22,7 @@ class Health(BaseModel):
     docs: int
     chunks: int
     replay: bool
+    active_run_id: str | None = None
 
 
 class RunSummary(BaseModel):
@@ -35,6 +36,7 @@ class RunSummary(BaseModel):
 class RunDetail(BaseModel):
     run: Run
     brief: Brief | None
+    running: bool = False
 
 
 class LibraryDoc(BaseModel):

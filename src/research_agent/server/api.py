@@ -104,6 +104,7 @@ def create_app(
         allow_headers=["*"],
     )
     hub = RunHub()
+    active: dict[str, tuple[str, str]] = {}  # run_id -> (question, created_at)
     run_lock = threading.Lock()
     lib_lock = threading.Lock()
     svc_lock = threading.Lock()
@@ -134,6 +135,7 @@ def create_app(
             docs=docs,
             chunks=chunks,
             replay=replay,
+            active_run_id=next(iter(active), None),
         )
 
     def worker(run_id: str, req: AskRequest, llm: LLM, svc: Services) -> None:
@@ -156,8 +158,9 @@ def create_app(
         except Exception as e:  # noqa: BLE001
             hub.push(run_id, "error", {"message": f"{type(e).__name__}: {e}"})
         finally:
-            hub.push(run_id, "done", {})
+            active.pop(run_id, None)
             run_lock.release()
+            hub.push(run_id, "done", {})
 
     @app.post("/api/ask", status_code=202, response_model=AskResponse)
     def start_run(req: AskRequest) -> AskResponse:
@@ -175,6 +178,7 @@ def create_app(
             svc = get_services()
             run_id = _new_run_id()
             hub.create(run_id)
+            active[run_id] = (req.question, datetime.now().isoformat(timespec="seconds"))
             threading.Thread(
                 target=worker, args=(run_id, req, llm, svc), daemon=True, name=f"run-{run_id}"
             ).start()
@@ -182,6 +186,7 @@ def create_app(
             return AskResponse(run_id=run_id)
         finally:
             if not started:
+                active.clear()
                 run_lock.release()
 
     async def from_hub(run_id: str) -> AsyncIterator[dict[str, str]]:
@@ -233,6 +238,11 @@ def create_app(
     @app.get("/api/runs/{run_id}", response_model=RunDetail)
     def run_detail(run_id: str) -> RunDetail:
         path = run_path(run_id)
+        if run_id in active:
+            question, created_at = active[run_id]
+            steps = [Step.model_validate(d) for n, d in hub.snapshot(run_id) if n == "step"]
+            run = Run(run_id=run_id, question=question, created_at=created_at, steps=steps)
+            return RunDetail(run=run, brief=None, running=True)
         if not path.exists():
             raise HTTPException(404, "run not found")
         brief = read_brief(run_id)

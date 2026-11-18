@@ -38,6 +38,11 @@ class RunHub:
                 state.closed = True
             state.cond.notify_all()
 
+    def snapshot(self, run_id: str) -> list[Event]:
+        state = self._runs[run_id]
+        with state.cond:
+            return list(state.events)
+
     def _wait(self, state: _RunState, start: int) -> tuple[list[Event], bool]:
         with state.cond:
             if len(state.events) <= start and not state.closed:

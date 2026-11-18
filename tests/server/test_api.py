@@ -75,7 +75,8 @@ def test_health(tmp_settings: Settings, services: Services, tmp_path: Path) -> N
     assert body["provider"] == "fake"
     assert body["docs"] == 1 and body["chunks"] >= 1
     assert body["replay"] is False
-    assert set(body) == {"provider", "model", "docs", "chunks", "replay"}
+    assert set(body) == {"provider", "model", "docs", "chunks", "replay", "active_run_id"}
+    assert body["active_run_id"] is None
 
 
 def test_ask_streams_steps_then_brief_then_done(
@@ -342,3 +343,30 @@ def test_replay_miss_emits_friendly_error_event(
     events = _events(client, res.json()["run_id"])
     err = next(d for n, d in events if n == "error")
     assert err["message"] == "Not in the replay cache: rerun once with network to record it."
+
+
+def test_in_progress_run_is_visible_in_health_and_detail(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    gate = threading.Event()
+    entered = threading.Event()
+
+    def blocked(_: list) -> object:  # type: ignore[type-arg]
+        entered.set()
+        gate.wait(5)
+        return fake_text("{}")
+
+    script = [_script()[0], blocked]
+    client = _client(tmp_settings, services, lambda: FakeLLM(script))  # type: ignore[arg-type]
+    run_id = client.post("/api/ask", json={"question": QUESTION}).json()["run_id"]
+    assert entered.wait(5)
+    assert client.get("/api/health").json()["active_run_id"] == run_id
+    detail = client.get(f"/api/runs/{run_id}").json()
+    assert detail["running"] is True and detail["brief"] is None
+    assert detail["run"]["question"] == QUESTION and detail["run"]["steps"]
+    gate.set()
+    _events(client, run_id)
+    assert client.get("/api/health").json()["active_run_id"] is None
+    done = client.get(f"/api/runs/{run_id}").json()
+    assert done["running"] is False
