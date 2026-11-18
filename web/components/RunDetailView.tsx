@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import RunView from "@/components/RunView";
 import { getRun, replayGapMs } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
@@ -23,6 +23,15 @@ export default function RunDetailView({ runId }: { runId: string }) {
 
   // null = show everything; a number = how many steps a replay has revealed
   const [shown, setShown] = useState<number | null>(null);
+  // /runs/<id>?replay=1 opens straight into a replay (handy for demos).
+  const autoReplayed = useRef(false);
+  useEffect(() => {
+    if (autoReplayed.current || !data || data.running) return;
+    autoReplayed.current = true;
+    if (new URLSearchParams(window.location.search).get("replay") !== "1") return;
+    const id = setTimeout(() => setShown(0), 0);
+    return () => clearTimeout(id);
+  }, [data]);
   const steps = data?.run.steps;
   const total = steps?.length ?? 0;
 
@@ -59,19 +68,20 @@ export default function RunDetailView({ runId }: { runId: string }) {
   return (
     <RunView
       question={run.question}
-      runId={run.run_id}
       steps={visible}
       brief={running ? stream.brief : replaying ? null : data.brief}
       live={replaying || running}
       elapsedMs={running ? stream.elapsedMs : undefined}
       error={running ? stream.error : null}
       meta={
-        <div className="mb-2 flex items-center gap-2 text-xs text-muted">
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted">
           <Link href="/runs" className="hover:text-foreground">
             &larr; All runs
           </Link>
           <span aria-hidden>·</span>
           <span>{fmtDate(run.created_at)}</span>
+          <span aria-hidden>·</span>
+          <span className="font-mono">{run.run_id}</span>
         </div>
       }
       actions={

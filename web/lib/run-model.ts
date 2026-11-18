@@ -144,6 +144,9 @@ function wall(steps: Step[]): number {
 
 function humanSummary(s: string): string {
   return s
+    .replace(/^(\d+) claims?, refused=False$/i, "Drafted the brief with $1 claims")
+    .replace(/^(\d+) claims?, refused=True$/i, "Declined to answer")
+    .replace(/^0 of (\d+) claims unsupported$/i, "All $1 claims supported")
     .replace(/^stopped: reached max_steps=(\d+)/i, "Stopped at the $1-step limit")
     .replace(/^stopped: tool step budget of (\d+) exhausted/i, "Stopped: the $1-call tool budget ran out");
 }

@@ -110,7 +110,7 @@ body {
   }
 }
 .step-in {
-  animation: step-in 200ms ease-out both;
+  animation: step-in 200ms ease-out backwards;
 }
 
 @keyframes pulse-dot {
@@ -165,7 +165,7 @@ body {
   }
 }
 .drawer-in {
-  animation: slide-in-right 180ms ease-out both;
+  animation: slide-in-right 180ms ease-out backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -244,6 +244,11 @@ body {
 .prose-brief td {
   border: 1px solid var(--border);
   padding: 0.3rem 0.6rem;
+}
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 :focus-visible {

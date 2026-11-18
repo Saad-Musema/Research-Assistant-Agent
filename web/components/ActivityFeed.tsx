@@ -237,7 +237,7 @@ export default function ActivityFeed({ tasks, live }: { tasks: TaskView[]; live:
       </div>
       <div
         ref={scroller}
-        className={`${collapsed ? "hidden desk:block" : ""} desk:max-h-[calc(100vh-9rem)] desk:overflow-y-auto desk:pr-1`}
+        className={`${collapsed ? "hidden desk:block" : ""} desk:max-h-[calc(100vh-9rem)] desk:overflow-y-auto desk:pr-1 thin-scroll`}
       >
         {n === 0 ? (
           <p className="rounded-xl border border-dashed border-line-strong p-4 text-[13px] text-muted">

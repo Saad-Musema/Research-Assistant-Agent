@@ -144,7 +144,7 @@ export default function AskPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl pt-6 md:pt-12">
+    <div className="mx-auto max-w-3xl pt-2 md:pt-8">
       <div className="text-center">
         <h1 className="text-balance text-3xl font-semibold tracking-tight md:text-4xl">
           What do you want to know?
@@ -202,13 +202,13 @@ export default function AskPage() {
 
       <section aria-label="Suggested questions" className="mt-8">
         <h2 className="eyebrow mb-3 text-center">Try one of these</h2>
-        <ul className="flex flex-wrap justify-center gap-2">
+        <ul className="grid gap-2 sm:grid-cols-2">
           {SUGGESTED.map((s) => (
             <li key={s.id}>
               <button
                 type="button"
                 onClick={() => setQuestion(s.text)}
-                className="max-w-[28rem] rounded-full border border-line bg-surface px-3.5 py-1.5 text-left text-[13px] leading-snug text-foreground/90 transition-colors hover:border-accent/50 hover:bg-surface-2"
+                className="h-full w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] leading-snug text-foreground/90 transition-colors hover:border-accent/50 hover:bg-surface-2"
               >
                 {s.text}
               </button>

@@ -16,7 +16,7 @@ export const API_URL =
 /** Pause before the next replayed step: real gap scaled down, within sane bounds. */
 export function replayGapMs(cur: Step, next: Step | undefined): number {
   if (!next) return 0;
-  return Math.min(1400, Math.max(180, (next.started_at - cur.started_at) * 150));
+  return Math.min(2000, Math.max(200, (next.started_at - cur.started_at) * 250));
 }
 const MAX_RECONNECTS = 2;
 

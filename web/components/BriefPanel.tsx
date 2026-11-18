@@ -136,7 +136,7 @@ function ClaimsCheck({ critique, unsupported }: { critique: Critique | null; uns
               {v.follow_up_query && (
                 <p className="ml-8 mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
                   Follow-up search
-                  <span className="rounded-full border border-line bg-surface-2 px-2 py-0.5 font-mono text-foreground/80">
+                  <span className="rounded-lg border border-line bg-surface-2 px-2 py-0.5 text-[12px] leading-snug text-foreground/80">
                     {v.follow_up_query}
                   </span>
                 </p>

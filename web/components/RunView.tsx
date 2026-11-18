@@ -22,7 +22,6 @@ const WORKING_ON: Record<string, string> = {
 
 export default function RunView({
   question,
-  runId,
   steps,
   brief: briefProp,
   live,
@@ -32,7 +31,6 @@ export default function RunView({
   actions,
 }: {
   question: string;
-  runId?: string;
   steps: Step[];
   brief?: Brief | null;
   live: boolean;
@@ -68,7 +66,6 @@ export default function RunView({
               <span className="tabular-nums">{fmtTokens(m.tokens)} tokens</span>
               <span aria-hidden>·</span>
               <span className="tabular-nums">{m.cachedPct}% cached</span>
-              {runId && <span className="hidden font-mono text-xs sm:inline">· {runId}</span>}
             </div>
           </div>
           <div className="flex items-center gap-2">
