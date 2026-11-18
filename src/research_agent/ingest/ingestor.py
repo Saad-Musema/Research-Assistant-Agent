@@ -28,7 +28,7 @@ def _same_file(stored: str | None, path: Path) -> bool:
     return stored is not None and Path(stored).resolve() == path.resolve()
 
 
-def _skip_reason(e: Exception) -> str:
+def skip_reason(e: Exception) -> str:
     return (
         str(e)
         if isinstance(e, (UnsupportedFormat, EmptyDocument, DuplicateDocId))
@@ -102,7 +102,7 @@ class Ingestor:
                 try:
                     meta = self._ingest(f, None, "file", None, (), None)
                 except Exception as e:  # noqa: BLE001  one bad file must not abort the batch
-                    report.skipped.append((name, _skip_reason(e)))
+                    report.skipped.append((name, skip_reason(e)))
                 else:
                     report.added.append(meta.doc_id)
         finally:

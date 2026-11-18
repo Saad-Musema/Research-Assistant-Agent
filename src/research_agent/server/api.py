@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import secrets
@@ -14,8 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 from research_agent.app import Services, ask, build_services, fetch_arxiv_ids, library_counts
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
-from research_agent.ingest.ingestor import IngestReport
-from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
+from research_agent.ingest.ingestor import IngestReport, skip_reason
 from research_agent.llm.base import LLM
 from research_agent.llm.factory import make_llm
 from research_agent.server.runs import RunHub
@@ -33,6 +33,8 @@ from research_agent.server.schemas import (
 )
 from research_agent.trace.recorder import Run, RunRecorder, Step
 
+_UPLOAD_EXTS = {".pdf", ".txt", ".md", ".docx"}
+_MAX_UPLOAD = 50 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PING_S = 15
 
@@ -43,6 +45,47 @@ def _new_run_id() -> str:
 
 def _report(r: IngestReport) -> IngestReportOut:
     return IngestReportOut(added=r.added, skipped=r.skipped)
+
+
+def _read_capped(f: UploadFile) -> bytes | None:
+    data = f.file.read(_MAX_UPLOAD + 1)
+    return None if len(data) > _MAX_UPLOAD else data
+
+
+def _ingest_upload(svc: Services, papers_dir: Path, f: UploadFile, report: IngestReport) -> None:
+    """Ingest one uploaded file; never overwrites or deletes an existing library file."""
+    label = f.filename or ""
+    name = Path(label).name
+    if not name or name.startswith("."):
+        report.skipped.append((label, "invalid file name"))
+        return
+    path = Path(name)
+    if path.suffix.lower() not in _UPLOAD_EXTS:
+        report.skipped.append((name, f"unsupported file type: {path.suffix or name}"))
+        return
+    try:
+        data = _read_capped(f)
+    except Exception as e:  # noqa: BLE001
+        report.skipped.append((name, f"{type(e).__name__}: {e}"))
+        return
+    if data is None:
+        report.skipped.append((name, "file larger than 50 MB"))
+        return
+    dest = papers_dir / name
+    if dest.exists() and dest.read_bytes() != data:
+        sha = hashlib.sha256(data).hexdigest()[:8]
+        dest = papers_dir / f"{path.stem}-{sha}{path.suffix}"
+    created = not dest.exists()
+    try:
+        if created:
+            dest.write_bytes(data)
+        meta = svc.ingestor.ingest_path(dest)
+    except Exception as e:  # noqa: BLE001 - a bad file must not fail the batch
+        if created:
+            dest.unlink(missing_ok=True)
+        report.skipped.append((name, skip_reason(e)))
+    else:
+        report.added.append(meta.doc_id)
 
 
 def create_app(
@@ -224,19 +267,7 @@ def create_app(
         settings.papers_dir.mkdir(parents=True, exist_ok=True)
         with lib_lock:
             for f in files:
-                name = Path(f.filename or "").name
-                if not name or name.startswith("."):
-                    report.skipped.append((f.filename or "", "invalid file name"))
-                    continue
-                dest = settings.papers_dir / name
-                dest.write_bytes(f.file.read())
-                try:
-                    meta = svc.ingestor.ingest_path(dest)
-                except (UnsupportedFormat, EmptyDocument) as e:
-                    dest.unlink(missing_ok=True)
-                    report.skipped.append((name, str(e)))
-                else:
-                    report.added.append(meta.doc_id)
+                _ingest_upload(svc, settings.papers_dir, f, report)
         return _report(report)
 
     @app.post("/api/library/arxiv", response_model=IngestReportOut)

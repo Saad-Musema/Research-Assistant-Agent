@@ -263,3 +263,69 @@ def test_serve_command_runs_uvicorn(
     assert res.exit_code == 0, res.output
     assert seen["port"] == 9001 and seen["host"] == "127.0.0.1"
     assert TestClient(seen["app"]).get("/api/health").json()["replay"] is True
+
+
+def _txt(body: str) -> bytes:
+    return (body + "\n\n" + "Some text about alpha networks. " * 10).encode()
+
+
+def test_upload_never_overwrites_existing_file(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    assert tmp_settings.papers_dir is not None
+    first = _txt("Notes")
+    client.post("/api/library/upload", files=[("files", ("notes.txt", first, "text/plain"))])
+    second = _txt("Other")
+    body = client.post(
+        "/api/library/upload", files=[("files", ("notes.txt", second, "text/plain"))]
+    ).json()
+    assert (tmp_settings.papers_dir / "notes.txt").read_bytes() == first
+    assert len(body["added"]) == 1 and body["added"][0].startswith("notes-")
+    assert len(list(tmp_settings.papers_dir.glob("notes-*.txt"))) == 1
+
+
+def test_upload_bad_file_keeps_original_and_never_500s(
+    tmp_settings: Settings, services: Services
+) -> None:
+    client = _client(tmp_settings, services)
+    assert tmp_settings.papers_dir is not None
+    good = _txt("Attention")
+    client.post("/api/library/upload", files=[("files", ("attention.txt", good, "text/plain"))])
+    res = client.post(
+        "/api/library/upload",
+        files=[
+            ("files", ("attention.txt", b"", "text/plain")),
+            ("files", ("broken.pdf", b"not a pdf", "application/pdf")),
+            ("files", ("fine.txt", _txt("Fine"), "text/plain")),
+        ],
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["added"] == ["fine"]
+    assert {n for n, _ in body["skipped"]} == {"attention.txt", "broken.pdf"}
+    assert (tmp_settings.papers_dir / "attention.txt").read_bytes() == good
+    assert not (tmp_settings.papers_dir / "broken.pdf").exists()
+
+
+def test_upload_duplicate_docid_is_skipped(tmp_settings: Settings, services: Services) -> None:
+    client = _client(tmp_settings, services)
+    client.post("/api/library/upload", files=[("files", ("notes.md", _txt("A"), "text/plain"))])
+    body = client.post(
+        "/api/library/upload", files=[("files", ("notes.txt", _txt("B"), "text/plain"))]
+    ).json()
+    assert body["added"] == [] and body["skipped"][0][0] == "notes.txt"
+    assert tmp_settings.papers_dir is not None
+    assert not (tmp_settings.papers_dir / "notes.txt").exists()
+
+
+def test_upload_rejects_oversize(
+    tmp_settings: Settings, services: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from research_agent.server import api
+
+    monkeypatch.setattr(api, "_MAX_UPLOAD", 10)
+    body = (
+        _client(tmp_settings, services)
+        .post("/api/library/upload", files=[("files", ("big.txt", b"x" * 50, "text/plain"))])
+        .json()
+    )
+    assert body["added"] == [] and "50 MB" in body["skipped"][0][1]
