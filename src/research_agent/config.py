@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="RA_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="RA_", env_file=".env", env_ignore_empty=True, extra="ignore")
 
     data_dir: Path = Path("data")
     db_path: Path | None = None
