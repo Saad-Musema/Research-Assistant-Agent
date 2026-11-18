@@ -26,7 +26,7 @@ def test_search_library_adds_evidence(tool_ctx: ToolContext) -> None:
     out = default_registry().call(_call("search_library", query="Hopfield"), tool_ctx)
     assert out.ok and out.new_eids
     assert all(tool_ctx.evidence.get(e) for e in out.new_eids)
-    assert f"[{out.new_eids[0]}]" in out.text
+    assert f'<evidence id="{out.new_eids[0]}"' in out.text
     assert "Hopfield" in tool_ctx.evidence.get(out.new_eids[0]).text  # type: ignore[union-attr]
 
 

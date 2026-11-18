@@ -1,11 +1,12 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from research_agent.arxiv_client import ArxivClient
-from research_agent.crew.evidence import EvidenceStore
+from research_agent.crew.evidence import EvidenceStore, sanitise
 from research_agent.ingest.ingestor import Ingestor
 from research_agent.ingest.store import ChunkStore
 from research_agent.llm.base import ToolCall, ToolSpec
@@ -75,9 +76,16 @@ class ToolRegistry:
             return ToolOutcome(f"ERROR: {type(e).__name__}: {e}", False)
 
 
+MAX_SEARCH_K = 12
+MAX_ARXIV_RESULTS = 8
+_ARXIV_ID = re.compile(r"^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?$", re.IGNORECASE)
+
+
 class SearchLibraryArgs(BaseModel):
     query: str = Field(description="Natural-language search query")
-    k: int | None = Field(default=None, ge=1, le=50, description="Number of results")
+    k: int | None = Field(
+        default=None, ge=1, description=f"Number of results (capped at {MAX_SEARCH_K})"
+    )
 
 
 class ReadChunkArgs(BaseModel):
@@ -87,16 +95,24 @@ class ReadChunkArgs(BaseModel):
 
 class SearchArxivArgs(BaseModel):
     query: str
-    max_results: int = Field(default=5, ge=1, le=20)
+    max_results: int = Field(default=5, ge=1, description=f"Capped at {MAX_ARXIV_RESULTS}")
 
 
 class IngestArxivArgs(BaseModel):
     arxiv_id: str = Field(description="arXiv id such as 2401.00001")
 
+    @field_validator("arxiv_id")
+    @classmethod
+    def _canonical(cls, v: str) -> str:
+        m = _ARXIV_ID.match(v.strip())
+        if m is None:
+            raise ValueError("expected a new-style arXiv id such as 2401.00001")
+        return m.group(1)
+
 
 def _search_library(args: BaseModel, ctx: ToolContext) -> ToolOutcome:
     assert isinstance(args, SearchLibraryArgs)
-    hits = ctx.retriever.search(args.query, k=args.k or ctx.retrieval_k)
+    hits = ctx.retriever.search(args.query, k=min(args.k or ctx.retrieval_k, MAX_SEARCH_K))
     eids: list[str] = []
     for hit in hits:
         chunk = ctx.store.get_chunk(hit.chunk_id)
@@ -129,14 +145,14 @@ def _search_arxiv(args: BaseModel, ctx: ToolContext) -> ToolOutcome:
     assert isinstance(args, SearchArxivArgs)
     if not ctx.arxiv_enabled:
         raise ToolError("arxiv disabled")
-    papers = ctx.arxiv.search(args.query, args.max_results)
+    papers = ctx.arxiv.search(args.query, min(args.max_results, MAX_ARXIV_RESULTS))
     if not papers:
         return ToolOutcome(f"No arxiv results for: {args.query}", True)
     eids, lines = [], []
     for p in papers:
         eid = ctx.evidence.add_abstract(p).eid
         eids.append(eid)
-        lines.append(f"[{eid}] {p.arxiv_id} ({p.year}) {p.title}")
+        lines.append(f"[{eid}] {p.arxiv_id} ({p.year}) {sanitise(p.title)}")
     return ToolOutcome("\n".join(lines), True, eids)
 
 

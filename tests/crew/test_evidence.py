@@ -22,14 +22,14 @@ def test_render_contains_eid_and_title() -> None:
     ev = EvidenceStore()
     ev.add_chunk(_chunk(0, page=4), META)
     out = ev.render()
-    assert out.startswith("[E1] Doc Title (p. 4)\ntext 0")
+    assert out.startswith('<evidence id="E1" source="library" title="Doc Title" page="4">\ntext 0')
     assert ev.render(["E7"]) == ""
 
 
 def test_render_truncates() -> None:
     ev = EvidenceStore()
     ev.add_chunk(Chunk("d:0000", "d", 0, "x" * 500, None, None), META)
-    assert len(ev.render(max_chars=100).split("\n", 1)[1]) <= 100
+    assert len(ev.render(max_chars=100).split("\n")[1]) <= 100
 
 
 def test_add_abstract() -> None:
