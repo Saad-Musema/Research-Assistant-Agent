@@ -1,0 +1,139 @@
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from research_agent import cli
+from research_agent.app import Services, build_services
+from research_agent.arxiv_client import ArxivPaper, FakeArxivClient
+from research_agent.config import Settings
+from research_agent.crew.messages import Brief
+from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
+from research_agent.retrieval.embedders import HashEmbedder
+from research_agent.trace.recorder import RunRecorder
+
+runner = CliRunner()
+
+PAPER = ArxivPaper("2401.00001", "Predictive Coding Survey", ("A. Author",), 2024, "abs", "u")
+QUESTION = "What do Hopfield networks store?"
+
+
+@pytest.fixture
+def env(tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    arxiv = FakeArxivClient({"2401.00001": (PAPER, "Predictive coding minimises error. " * 5)})
+
+    def fake_build(settings: Settings, embedder=None, arxiv_client=None) -> Services:  # type: ignore[no-untyped-def]
+        return build_services(settings, embedder=HashEmbedder(), arxiv=arxiv)
+
+    monkeypatch.setattr(cli, "get_settings", lambda: tmp_settings)
+    monkeypatch.setattr(cli, "build_services", fake_build)
+    return tmp_settings
+
+
+def _write_doc(tmp_path: Path) -> Path:
+    doc = tmp_path / "hopfield.txt"
+    doc.write_text("Hopfield\n\nHopfield networks store patterns as attractors of an energy.")
+    return doc
+
+
+def _script() -> list:  # type: ignore[type-arg]
+    plan = {"sub_questions": [{"id": "q1", "text": QUESTION, "route": "library"}]}
+    draft = {
+        "answer_markdown": "They store patterns [E1].",
+        "claims": [{"text": "They store patterns.", "eids": ["E1"]}],
+    }
+    verdict = {"verdicts": [{"claim": "They store patterns.", "supported": True, "reason": "r"}]}
+    return [
+        fake_text(json.dumps(plan)),
+        fake_tool("search_library", query="hopfield patterns"),
+        fake_text("found"),
+        fake_text(json.dumps(draft)),
+        fake_text(json.dumps(verdict)),
+    ]
+
+
+def test_ingest_then_info(env: Settings, tmp_path: Path) -> None:
+    res = runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    assert res.exit_code == 0, res.output
+    info = runner.invoke(cli.app, ["info"])
+    assert info.exit_code == 0, info.output
+    assert "docs: 1" in info.output
+
+
+def test_ingest_dir_reports_skipped(env: Settings, tmp_path: Path) -> None:
+    d = tmp_path / "lib"
+    d.mkdir()
+    (d / "a.txt").write_text("alpha\n\nsome text about alpha")
+    (d / "b.xyz").write_text("nope")
+    res = runner.invoke(cli.app, ["ingest", str(d)])
+    assert res.exit_code == 0, res.output
+    assert "a" in res.output and "b.xyz" in res.output
+
+
+def test_ask_empty_library_exits_cleanly(env: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    llm = FakeLLM([])
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: llm)
+    res = runner.invoke(cli.app, ["ask", QUESTION])
+    assert res.exit_code == 1
+    assert "Library is empty" in res.output
+    assert llm.calls == []
+
+
+def test_ask_json_output_is_valid_brief(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    llm = FakeLLM(_script())
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: llm)
+    res = runner.invoke(cli.app, ["ask", QUESTION, "--json", "--no-arxiv"])
+    assert res.exit_code == 0, res.output
+    brief = Brief.model_validate_json(res.stdout)
+    assert brief.status == "supported"
+    assert (env.runs_dir / f"{brief.run_id}.json").exists()
+    assert (env.runs_dir / f"{brief.run_id}.brief.json").exists()
+    trace = (env.runs_dir / f"{brief.run_id}.json").read_text()
+    assert "api_key" not in trace
+
+
+def test_ask_renders_answer_and_citations(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: FakeLLM(_script()))
+    res = runner.invoke(cli.app, ["ask", QUESTION])
+    assert res.exit_code == 0, res.output
+    assert "supported" in res.output
+    assert "E1" in res.output
+    assert ".json" in res.output
+
+
+def test_trace_writes_html(env: Settings) -> None:
+    rec = RunRecorder("q", {})
+    rec.record("final", "supervisor", None, {"status": "supported"})
+    rec.save(env.runs_dir)
+    res = runner.invoke(cli.app, ["trace", rec.run_id])
+    assert res.exit_code == 0, res.output
+    html = env.runs_dir / f"{rec.run_id}.html"
+    assert html.exists() and "<html" in html.read_text().lower()
+
+
+def test_trace_open_uses_browser(env: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = RunRecorder("q", {})
+    rec.save(env.runs_dir)
+    opened: list[str] = []
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
+    res = runner.invoke(cli.app, ["trace", rec.run_id, "--open"])
+    assert res.exit_code == 0, res.output
+    assert opened and opened[0].endswith(f"{rec.run_id}.html")
+
+
+def test_trace_missing_run_exits_1(env: Settings) -> None:
+    assert runner.invoke(cli.app, ["trace", "nope"]).exit_code == 1
+
+
+def test_fetch_arxiv_ingests_and_reports(env: Settings) -> None:
+    res = runner.invoke(cli.app, ["fetch-arxiv", "2401.00001", "9999.99999"])
+    assert res.exit_code == 1
+    assert "2401.00001" in res.output and "9999.99999" in res.output
+    assert "docs: 1" in runner.invoke(cli.app, ["info"]).output

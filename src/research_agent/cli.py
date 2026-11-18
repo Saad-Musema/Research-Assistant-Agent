@@ -1,0 +1,177 @@
+import sys
+import webbrowser
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.markup import escape
+from rich.table import Table
+
+from research_agent.app import ask as run_ask
+from research_agent.app import (
+    build_services,
+    library_counts,
+    tool_context,
+)
+from research_agent.config import get_settings
+from research_agent.crew.messages import Brief
+from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
+from research_agent.llm.base import ToolCall
+from research_agent.llm.factory import make_llm
+from research_agent.trace.html import render_run_html
+from research_agent.trace.recorder import RunRecorder
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, help="Research assistant crew.")
+console = Console()
+err = Console(stderr=True)
+
+EMPTY_MSG = "Library is empty — run 'ra ingest <path>' or 'ra fetch-arxiv <id>' first."
+_BADGE = {"supported": "green", "partial": "yellow", "refused": "red"}
+
+
+@app.command()
+def ingest(paths: Annotated[list[Path], typer.Argument(help="Files or directories")]) -> None:
+    """Add documents to the library."""
+    services = build_services(get_settings())
+    table = Table("file", "result", "reason")
+    failed = False
+    for path in paths:
+        if not path.exists():
+            table.add_row(str(path), "[red]skipped[/red]", "no such file or directory")
+            failed = True
+        elif path.is_dir():
+            report = services.ingestor.ingest_dir(path)
+            for doc_id in report.added:
+                table.add_row(doc_id, "[green]added[/green]", "")
+            for name, reason in report.skipped:
+                table.add_row(name, "[yellow]skipped[/yellow]", reason)
+        else:
+            try:
+                meta = services.ingestor.ingest_path(path)
+            except (UnsupportedFormat, EmptyDocument) as e:
+                table.add_row(path.name, "[yellow]skipped[/yellow]", str(e))
+            else:
+                table.add_row(meta.doc_id, "[green]added[/green]", "")
+    console.print(table)
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command("fetch-arxiv")
+def fetch_arxiv(ids: Annotated[list[str], typer.Argument(help="arXiv ids")]) -> None:
+    """Download arXiv papers and add them to the library."""
+    settings = get_settings()
+    services = build_services(settings)
+    ctx = tool_context(settings, services, ingest_budget=max(len(ids), 1))
+    failed = False
+    for n, arxiv_id in enumerate(ids):
+        outcome = services.registry.call(
+            ToolCall(id=f"fetch_{n}", name="ingest_arxiv", arguments={"arxiv_id": arxiv_id}), ctx
+        )
+        failed |= not outcome.ok
+        style = "green" if outcome.ok else "red"
+        console.print(f"[{style}]{arxiv_id}[/{style}]: {escape(outcome.text)}", highlight=False)
+    services.retriever.save()
+    if failed:
+        raise typer.Exit(1)
+
+
+def _render_brief(brief: Brief, trace_path: Path) -> None:
+    console.print(Markdown(brief.answer_markdown))
+    colour = _BADGE.get(brief.status, "white")
+    console.print(f"\n[bold {colour}]\\[{brief.status}][/bold {colour}]")
+    if brief.citations:
+        table = Table("id", "title", "page", "source", title="Citations")
+        for c in brief.citations:
+            table.add_row(c.eid, c.title, "" if c.page is None else str(c.page), c.source)
+        console.print(table)
+    if brief.comparison:
+        cmp = Table("paper", "method", "data", "result", "evidence", title="Comparison")
+        for r in brief.comparison:
+            cmp.add_row(r.paper, r.method, r.data, r.result, ", ".join(r.eids))
+        console.print(cmp)
+    if brief.gaps:
+        console.print("[bold]Gaps[/bold]")
+        for g in brief.gaps:
+            console.print(f"  - {g}", highlight=False)
+    if brief.unsupported_claims:
+        console.print("[bold yellow]Flagged by critic[/bold yellow]")
+        for claim in brief.unsupported_claims:
+            console.print(f"  - {claim}", highlight=False)
+    console.print(f"\nTrace: {trace_path}", highlight=False)
+
+
+@app.command()
+def ask(
+    question: str,
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+    no_arxiv: Annotated[bool, typer.Option("--no-arxiv", help="Disable arXiv access")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Print only the Brief JSON")] = False,
+) -> None:
+    """Ask a question over the library."""
+    settings = get_settings()
+    docs, _ = library_counts(settings)
+    if docs == 0:
+        err.print(EMPTY_MSG, highlight=False)
+        raise typer.Exit(1)
+    try:
+        llm = make_llm(settings, replay)
+    except ValueError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2) from e
+    services = build_services(settings)
+    brief, trace_path = run_ask(
+        settings, question, llm=llm, services=services, arxiv_enabled=not no_arxiv
+    )
+    if json_out:
+        sys.stdout.write(brief.model_dump_json(indent=2) + "\n")
+        return
+    _render_brief(brief, trace_path)
+
+
+@app.command()
+def trace(
+    run_id: str,
+    open_: Annotated[bool, typer.Option("--open", help="Open in the browser")] = False,
+) -> None:
+    """Render a saved run as an HTML timeline."""
+    settings = get_settings()
+    src = settings.runs_dir / f"{run_id}.json"
+    if not src.exists():
+        err.print(f"[red]No such run: {run_id}[/red]")
+        raise typer.Exit(1)
+    out = settings.runs_dir / f"{run_id}.html"
+    out.write_text(render_run_html(RunRecorder.load(src)), encoding="utf-8")
+    console.print(str(out), highlight=False)
+    if open_:
+        webbrowser.open(out.resolve().as_uri())
+
+
+def _dir_stats(path: Path | None) -> tuple[int, int]:
+    if path is None or not path.exists():
+        return 0, 0
+    files = [p for p in path.rglob("*") if p.is_file()]
+    return len(files), sum(p.stat().st_size for p in files)
+
+
+@app.command()
+def info() -> None:
+    """Show library and configuration status."""
+    settings = get_settings()
+    docs, chunks = library_counts(settings)
+    _, index_bytes = _dir_stats(settings.index_dir)
+    cache_files, cache_bytes = _dir_stats(settings.cache_dir)
+    console.print(f"docs: {docs}", highlight=False)
+    console.print(f"chunks: {chunks}", highlight=False)
+    console.print(f"index size: {index_bytes / 1024:.1f} KiB", highlight=False)
+    console.print(f"provider: {settings.provider}", highlight=False)
+    console.print(f"model: {settings.model or '(unset)'}", highlight=False)
+    console.print(
+        f"cache: {cache_files} entries, {cache_bytes / 1024:.1f} KiB", highlight=False
+    )
+
+
+if __name__ == "__main__":
+    app()

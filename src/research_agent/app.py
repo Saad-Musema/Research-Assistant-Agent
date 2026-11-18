@@ -1,0 +1,98 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from research_agent.arxiv_client import ArxivAPIClient, ArxivClient
+from research_agent.config import Settings
+from research_agent.crew.evidence import EvidenceStore
+from research_agent.crew.messages import Brief
+from research_agent.crew.supervisor import Crew
+from research_agent.crew.tools import ToolContext, ToolRegistry, default_registry
+from research_agent.ingest.ingestor import Ingestor
+from research_agent.ingest.store import ChunkStore
+from research_agent.llm.base import LLM
+from research_agent.retrieval.embedders import Embedder, SentenceTransformerEmbedder
+from research_agent.retrieval.retriever import HybridRetriever
+from research_agent.trace.recorder import RunRecorder, Step
+
+
+@dataclass
+class Services:
+    store: ChunkStore
+    retriever: HybridRetriever
+    ingestor: Ingestor
+    arxiv: ArxivClient
+    registry: ToolRegistry
+    settings: Settings
+
+
+def build_services(
+    settings: Settings, embedder: Embedder | None = None, arxiv: ArxivClient | None = None
+) -> Services:
+    assert settings.db_path is not None
+    assert settings.index_dir is not None
+    assert settings.papers_dir is not None
+    assert settings.cache_dir is not None
+    for d in (settings.data_dir, settings.index_dir, settings.papers_dir, settings.runs_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    store = ChunkStore(settings.db_path)
+    if embedder is None:
+        embedder = SentenceTransformerEmbedder(settings.embedding_model)
+    retriever = HybridRetriever.open(store, embedder, settings.index_dir, settings.rrf_k)
+    ingestor = Ingestor(
+        store, retriever, settings.chunk_target_chars, settings.chunk_overlap_chars
+    )
+    return Services(
+        store=store,
+        retriever=retriever,
+        ingestor=ingestor,
+        arxiv=arxiv if arxiv is not None else ArxivAPIClient(),
+        registry=default_registry(),
+        settings=settings,
+    )
+
+
+def tool_context(
+    settings: Settings, services: Services, ingest_budget: int, arxiv_enabled: bool = True
+) -> ToolContext:
+    assert settings.papers_dir is not None
+    return ToolContext(
+        store=services.store,
+        retriever=services.retriever,
+        evidence=EvidenceStore(),
+        arxiv=services.arxiv,
+        ingestor=services.ingestor,
+        papers_dir=settings.papers_dir,
+        retrieval_k=settings.retrieval_k,
+        ingest_budget=ingest_budget,
+        arxiv_enabled=arxiv_enabled,
+    )
+
+
+def library_counts(settings: Settings) -> tuple[int, int]:
+    """(docs, chunks) read from the store alone, without loading any model."""
+    assert settings.db_path is not None
+    store = ChunkStore(settings.db_path)
+    return len(store.list_docs()), store.count_chunks()
+
+
+def ask(
+    settings: Settings,
+    question: str,
+    *,
+    llm: LLM,
+    services: Services,
+    arxiv_enabled: bool = True,
+    on_step: Callable[[Step], None] | None = None,
+) -> tuple[Brief, Path]:
+    ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
+    config = settings.model_dump(mode="json", exclude={"api_key"})
+    recorder = RunRecorder(question, config, on_step=on_step)
+    brief = Crew(llm, services.registry, ctx, settings).run(question, recorder)
+    trace_path = recorder.save(settings.runs_dir)
+    trace_path.with_name(f"{recorder.run_id}.brief.json").write_text(
+        brief.model_dump_json(indent=2), encoding="utf-8"
+    )
+    if ctx.ingested:
+        services.retriever.save()
+    return brief, trace_path
