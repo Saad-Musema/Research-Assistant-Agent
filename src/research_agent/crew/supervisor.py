@@ -54,6 +54,7 @@ class _Run:
     task_ids: count = field(default_factory=lambda: count(1))
     comparison: list[ComparisonRow] = field(default_factory=list)
     found: list[str] = field(default_factory=list)
+    degraded: list[str] = field(default_factory=list)
 
 
 class Crew:
@@ -127,6 +128,8 @@ class Crew:
                 raise
             except (LLMError, BudgetExceeded) as e:
                 plan, output = fallback, {"fallback": f"{type(e).__name__}: {e}"}
+                if isinstance(e, LLMError):
+                    run.degraded.append("planner: LLMError")
             plan = self._restrict_routes(plan)
             handle.output = {**plan.model_dump(mode="json"), **output}
         return plan
@@ -186,6 +189,7 @@ class Crew:
         except ReplayMiss:
             raise
         except LLMError:
+            run.degraded.append("analyst: LLMError")
             return []
 
     def _library_docs(self) -> set[str]:
@@ -223,6 +227,7 @@ class Crew:
         except ReplayMiss:
             raise
         except LLMError as e:
+            run.degraded.append("writer: LLMError")
             return Draft(
                 answer_markdown=f"The crew could not compose an answer ({type(e).__name__}).",
                 claims=[],
@@ -255,6 +260,8 @@ class Crew:
             raise
         except (BudgetExceeded, LLMError) as e:
             reason = "budget exhausted" if isinstance(e, BudgetExceeded) else type(e).__name__
+            if isinstance(e, LLMError):
+                run.degraded.append("critic: LLMError")
             invalid, mismatches = check_citations(draft, self.ctx.evidence)
             verdicts = [
                 ClaimVerdict(claim=c.text, supported=False, reason=f"not verified: {reason}")
@@ -295,6 +302,8 @@ class Crew:
             comparison=run.comparison,
             gaps=draft.gaps,
             unsupported_claims=[v.claim for v in critique.verdicts if not v.supported],
+            cited_eids_raw=_raw_eids(draft),
+            degraded_reason=", ".join(dict.fromkeys(run.degraded)) or None,
         )
         run.recorder.record("final", "supervisor", run.question, brief)
         return brief
@@ -330,6 +339,12 @@ class Crew:
 def _draft_eids(draft: Draft) -> list[str]:
     eids = [*cited_eids(draft.answer_markdown), *(e for c in draft.claims for e in c.eids)]
     return sorted(set(eids), key=_eid_num)
+
+
+def _raw_eids(draft: Draft) -> list[str]:
+    """Every E-id the draft cites, unfiltered, in order of appearance."""
+    eids = [*cited_eids(draft.answer_markdown), *(e for c in draft.claims for e in c.eids)]
+    return list(dict.fromkeys(eids))
 
 
 def _eid_num(eid: str) -> int:

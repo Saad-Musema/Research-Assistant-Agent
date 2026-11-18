@@ -152,3 +152,24 @@ def test_settings_temperature_reaches_every_call(
     llm = Spy([plan(), *gather(), draft(), verdict(True)])
     Crew(llm, default_registry(), tool_ctx, settings).run(QUESTION, RunRecorder(QUESTION, {}))
     assert seen and set(seen) == {0.9}
+
+
+def test_brief_records_raw_cited_eids_before_filtering(
+    tool_ctx: ToolContext, tmp_settings: Settings
+) -> None:
+    settings = tmp_settings.model_copy(update={"max_corrections": 0})
+    brief, _, _ = run_crew([plan(), *gather(), draft("E17"), verdict(True)], tool_ctx, settings)
+    assert brief.cited_eids_raw == ["E17"]
+    assert brief.citations == []
+    assert brief.degraded_reason is None
+
+
+def test_brief_degraded_reason_names_failed_stages(
+    tool_ctx: ToolContext, tmp_settings: Settings
+) -> None:
+    brief, _, _ = run_crew([plan(), *gather(), boom], tool_ctx, tmp_settings)
+    assert brief.degraded_reason == "writer: LLMError"
+    settings = tmp_settings.model_copy(update={"max_corrections": 0})
+    brief, _, _ = run_crew([plan(), *gather(), draft(), boom], tool_ctx, settings)
+    assert brief.degraded_reason == "critic: LLMError"
+    assert brief.cited_eids_raw == ["E1"]

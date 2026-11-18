@@ -81,3 +81,5 @@ class Brief(BaseModel):
     comparison: list[ComparisonRow] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     unsupported_claims: list[str] = Field(default_factory=list)
+    cited_eids_raw: list[str] = Field(default_factory=list)
+    degraded_reason: str | None = None
