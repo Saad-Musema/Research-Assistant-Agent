@@ -1,4 +1,5 @@
 import re
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -52,7 +53,16 @@ class ArxivAPIClient:
         if existing.exists() and existing.stat().st_size > 0:
             return existing
         paper = next(arxiv.Client().results(arxiv.Search(id_list=[arxiv_id])))
-        return Path(paper.download_pdf(dirpath=str(dest_dir), filename=f"{arxiv_id}.pdf"))
+        # arxiv>=4 no longer ships download helpers; fetch pdf_url directly.
+        req = urllib.request.Request(paper.pdf_url, headers={"User-Agent": "research-agent/0.1"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+        if not data.startswith(b"%PDF"):
+            raise ValueError(f"arXiv returned non-PDF content for {arxiv_id}")
+        tmp = existing.with_suffix(".pdf.part")
+        tmp.write_bytes(data)
+        tmp.replace(existing)
+        return existing
 
 
 class FakeArxivClient:
