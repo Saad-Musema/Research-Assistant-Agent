@@ -97,9 +97,8 @@ def test_totals_latency_is_wall_clock_not_sum_of_nested_spans() -> None:
     import time
 
     rec = RunRecorder(question="q", config={})
-    with rec.span("handoff", "librarian", {}):
-        with rec.span("llm", "librarian", {}):
-            time.sleep(0.02)
+    with rec.span("handoff", "librarian", {}), rec.span("llm", "librarian", {}):
+        time.sleep(0.02)
     total = rec.run().totals["latency_ms"]
     outer = max(s.latency_ms for s in rec.run().steps)
     assert total == pytest.approx(outer, abs=2.0)
