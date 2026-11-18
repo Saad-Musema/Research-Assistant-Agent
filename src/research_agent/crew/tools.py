@@ -9,7 +9,7 @@ from research_agent.arxiv_client import ArxivClient
 from research_agent.crew.evidence import EvidenceStore, sanitise
 from research_agent.ingest.ingestor import Ingestor
 from research_agent.ingest.store import ChunkStore
-from research_agent.llm.base import ToolCall, ToolSpec
+from research_agent.llm.base import INVALID_ARGS_KEY, ToolCall, ToolSpec
 from research_agent.retrieval.retriever import HybridRetriever
 
 
@@ -67,6 +67,8 @@ class ToolRegistry:
         tool = self._tools.get(call.name)
         if tool is None:
             return ToolOutcome(f"ERROR: unknown tool {call.name!r}", False)
+        if INVALID_ARGS_KEY in call.arguments:
+            return ToolOutcome("ERROR: tool arguments were not valid JSON", False)
         try:
             args = tool.args_model.model_validate(call.arguments)
             return tool.fn(args, ctx)

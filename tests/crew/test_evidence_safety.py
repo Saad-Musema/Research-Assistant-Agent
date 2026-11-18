@@ -1,7 +1,8 @@
 from research_agent.arxiv_client import ArxivPaper
 from research_agent.crew.evidence import EvidenceStore
 from research_agent.crew.tools import ToolContext, default_registry
-from research_agent.llm.base import ToolCall
+from research_agent.ingest.ingestor import DuplicateDocId
+from research_agent.llm.base import INVALID_ARGS_KEY, ToolCall
 from research_agent.types import Chunk, DocMeta
 
 META = DocMeta("d", 'Evil "Title" <x>', "file", None)
@@ -69,3 +70,18 @@ def test_ingest_arxiv_id_is_canonicalised_or_rejected(tool_ctx: ToolContext) -> 
     assert ok.ok and tool_ctx.ingested == ["2401.00001"]
     for bad in ("hep-th/9901001", "../../etc/passwd", "2401.00001; rm"):
         assert not reg.call(_call("ingest_arxiv", arxiv_id=bad), tool_ctx).ok
+
+
+def test_invalid_json_arguments_are_an_error_observation(tool_ctx: ToolContext) -> None:
+    out = default_registry().call(_call("search_library", **{INVALID_ARGS_KEY: "{oops"}), tool_ctx)
+    assert not out.ok and out.text == "ERROR: tool arguments were not valid JSON"
+
+
+def test_duplicate_doc_id_is_an_error_outcome(tool_ctx: ToolContext) -> None:
+    def dup(*_: object, **__: object) -> None:
+        raise DuplicateDocId("already used")
+
+    tool_ctx.ingestor.ingest_path = dup  # type: ignore[method-assign]
+    out = default_registry().call(_call("ingest_arxiv", arxiv_id="2401.00001"), tool_ctx)
+    assert not out.ok and "DuplicateDocId" in out.text
+    assert tool_ctx.ingested == []

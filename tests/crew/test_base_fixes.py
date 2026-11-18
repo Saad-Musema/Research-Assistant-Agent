@@ -12,7 +12,7 @@ from research_agent.crew.tools import (
     ToolRegistry,
     default_registry,
 )
-from research_agent.llm.base import LLMError, LLMResponse, Message, ReplayMiss, ToolsUnsupported
+from research_agent.llm.base import INVALID_ARGS_KEY, LLMError, LLMResponse, Message, ReplayMiss, ToolsUnsupported
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
 from research_agent.llm.openai_compat import _to_openai_messages
 from research_agent.trace.recorder import RunRecorder
@@ -144,6 +144,28 @@ def test_overrun_calls_are_counted_without_raising() -> None:
         llm, RunRecorder("q", {}), budget, "w", [Message(role="user", content="x")], Answer, True
     )
     assert out.value == 1 and budget.llm_calls == 2
+
+
+def test_json_action_ids_follow_prior_call_count(tool_ctx: ToolContext) -> None:
+    llm = FakeLLM([_unsupported, fake_text(ACTION), fake_text(ACTION), fake_text('{"final":"d"}')])
+    agent, rec, _ = _agent(llm)
+    agent.run(TASK, tool_ctx)
+    ids = [s.input["name"] for s in rec.run().steps if s.kind == "tool"]
+    assert len(ids) == 2
+    # ids live on the in-memory history only; the second action is call_1
+    from research_agent.llm.structured import parse_json_action
+
+    assert parse_json_action(ACTION, n_prior_calls=1).id == "call_1"  # type: ignore[union-attr]
+
+
+def test_invalid_args_do_not_stop_the_loop(tool_ctx: ToolContext) -> None:
+    llm = FakeLLM(
+        [fake_tool("search_library", **{INVALID_ARGS_KEY: "{oops"}), fake_text("gave up")]
+    )
+    agent, _, _ = _agent(llm)
+    res = agent.run(TASK, tool_ctx)
+    assert res.summary == "gave up"
+    assert llm.calls[1][-1].content == "ERROR: tool arguments were not valid JSON"
 
 
 def test_temperature_reaches_every_call(tool_ctx: ToolContext) -> None:

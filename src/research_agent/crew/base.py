@@ -138,6 +138,7 @@ class ToolAgent:
         eids: list[str] = []
         summary = f"stopped: reached max_steps={self.max_steps}"
         error: str | None = None
+        n_calls = 0
         try:
             for _ in range(self.max_steps):
                 try:
@@ -148,7 +149,7 @@ class ToolAgent:
                     messages[0] = Message(role="system", content=self._json_system_prompt())
                     resp = self._chat(messages, use_tools=False)
 
-                calls = self._parse_calls(resp, json_mode)
+                calls = self._parse_calls(resp, json_mode, n_calls)
                 if not calls:
                     final = _json_final(resp.text) if json_mode else resp.text
                     summary = final or "(no summary)"
@@ -160,6 +161,7 @@ class ToolAgent:
                         Message(role="assistant", content=resp.text, tool_calls=calls)
                     )
                 for call in calls:
+                    n_calls += 1
                     outcome = self._call_tool(call, ctx)
                     eids.extend(e for e in outcome.new_eids if e not in eids)
                     messages.append(self._observation(call, outcome, json_mode))
@@ -193,10 +195,10 @@ class ToolAgent:
         return outcome
 
     @staticmethod
-    def _parse_calls(resp: LLMResponse, json_mode: bool) -> list[ToolCall]:
+    def _parse_calls(resp: LLMResponse, json_mode: bool, n_prior: int) -> list[ToolCall]:
         if not json_mode:
             return resp.tool_calls
-        action = parse_json_action(resp.text)
+        action = parse_json_action(resp.text, n_prior_calls=n_prior)
         return [action] if action else []
 
     @staticmethod
