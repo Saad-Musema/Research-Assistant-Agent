@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     rrf_k: int = 60
     retrieval_k: int = 8
+    retrieval_max_per_doc: int | None = 2
     chunk_target_chars: int = 1200
     chunk_overlap_chars: int = 150
     temperature: float = 0.2

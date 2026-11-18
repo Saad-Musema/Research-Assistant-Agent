@@ -94,10 +94,28 @@ class HybridRetriever:
         self._rebuild_sparse()
 
     def search(
-        self, query: str, k: int = 8, mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
+        self,
+        query: str,
+        k: int = 8,
+        mode: Literal["hybrid", "dense", "sparse"] = "hybrid",
+        max_per_doc: int | None = None,
     ) -> list[Hit]:
         with self._lock:
-            return self._search(query, k, mode)
+            if max_per_doc is None:
+                return self._search(query, k, mode)
+            # Over-fetch, then keep at most max_per_doc chunks per document so one long
+            # paper cannot crowd out the others.
+            out: list[Hit] = []
+            per_doc: dict[str, int] = {}
+            for hit in self._search(query, max(k * 6, 40), mode):
+                doc_id = _doc_of(hit.chunk_id)
+                if per_doc.get(doc_id, 0) >= max_per_doc:
+                    continue
+                per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
+                out.append(hit)
+                if len(out) == k:
+                    break
+            return out
 
     def _search(self, query: str, k: int, mode: str) -> list[Hit]:
         n = max(3 * k, 20)

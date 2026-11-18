@@ -43,9 +43,9 @@ def test_search_library_k_is_clamped(tool_ctx: ToolContext) -> None:
     seen: list[int] = []
     real = tool_ctx.retriever.search
 
-    def spy(query: str, k: int = 8):  # type: ignore[no-untyped-def]
+    def spy(query: str, k: int = 8, max_per_doc: int | None = None):  # type: ignore[no-untyped-def]
         seen.append(k)
-        return real(query, k=k)
+        return real(query, k=k, max_per_doc=max_per_doc)
 
     tool_ctx.retriever.search = spy  # type: ignore[method-assign]
     default_registry().call(_call("search_library", query="hopfield", k=50), tool_ctx)

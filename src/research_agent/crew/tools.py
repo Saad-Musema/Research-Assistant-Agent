@@ -24,6 +24,7 @@ class ToolContext:
     retrieval_k: int
     ingest_budget: int
     arxiv_enabled: bool = True
+    retrieval_max_per_doc: int | None = None
     ingested: list[str] = field(default_factory=list)
 
 
@@ -114,7 +115,11 @@ class IngestArxivArgs(BaseModel):
 
 def _search_library(args: BaseModel, ctx: ToolContext) -> ToolOutcome:
     assert isinstance(args, SearchLibraryArgs)
-    hits = ctx.retriever.search(args.query, k=min(args.k or ctx.retrieval_k, MAX_SEARCH_K))
+    hits = ctx.retriever.search(
+        args.query,
+        k=min(args.k or ctx.retrieval_k, MAX_SEARCH_K),
+        max_per_doc=ctx.retrieval_max_per_doc,
+    )
     eids: list[str] = []
     for hit in hits:
         chunk = ctx.store.get_chunk(hit.chunk_id)

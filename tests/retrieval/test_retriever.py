@@ -143,3 +143,20 @@ def test_dense_load_detects_truncated_ids(tmp_path: Path) -> None:
     (tmp_path / "idx" / "ids.json").write_text(json.dumps(r.dense.ids[:-1]))
     with pytest.raises(ValueError, match="corrupt"):
         DenseIndex.load(tmp_path / "idx")
+
+
+def test_max_per_doc_lets_other_documents_through(tmp_path: Path) -> None:
+    store, r, _ = _setup(tmp_path)
+    other = [
+        Chunk(f"e:{i:04d}", "e", i, f"networks passage {i} from another paper", 1, None)
+        for i in range(3)
+    ]
+    store.add_document(DocMeta("e", "E", "file", None), other)
+    r.index_chunks(other)
+    uncapped = r.search("networks passage", k=4)
+    capped = r.search("networks passage", k=4, max_per_doc=2)
+    assert len(capped) == 4
+    docs = [h.chunk_id.split(":")[0] for h in capped]
+    assert docs.count("d") <= 2 and docs.count("e") <= 2
+    assert {h.chunk_id.split(":")[0] for h in capped} == {"d", "e"}
+    assert len(uncapped) == 4

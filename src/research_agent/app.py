@@ -63,6 +63,7 @@ def tool_context(
         ingestor=services.ingestor,
         papers_dir=settings.papers_dir,
         retrieval_k=settings.retrieval_k,
+        retrieval_max_per_doc=settings.retrieval_max_per_doc,
         ingest_budget=ingest_budget,
         arxiv_enabled=arxiv_enabled,
     )
