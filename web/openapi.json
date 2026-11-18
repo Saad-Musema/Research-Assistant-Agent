@@ -263,9 +263,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Eval Latest Api Eval Latest Get"
+                  "$ref": "#/components/schemas/EvalReport"
                 }
               }
             }
@@ -297,6 +295,7 @@
         "properties": {
           "question": {
             "type": "string",
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Question"
           },
@@ -392,6 +391,24 @@
             },
             "type": "array",
             "title": "Unsupported Claims"
+          },
+          "cited_eids_raw": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cited Eids Raw"
+          },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
           }
         },
         "type": "object",
@@ -439,6 +456,44 @@
           "eids"
         ],
         "title": "ComparisonRow"
+      },
+      "EvalReport": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          },
+          "repeats": {
+            "type": "integer",
+            "title": "Repeats"
+          },
+          "n_items": {
+            "type": "integer",
+            "title": "N Items"
+          },
+          "per_item": {
+            "items": {
+              "$ref": "#/components/schemas/ItemResult"
+            },
+            "type": "array",
+            "title": "Per Item"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "config",
+          "repeats",
+          "n_items",
+          "per_item",
+          "summary"
+        ],
+        "title": "EvalReport"
       },
       "Evidence": {
         "properties": {
@@ -528,6 +583,17 @@
           "replay": {
             "type": "boolean",
             "title": "Replay"
+          },
+          "active_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
           }
         },
         "type": "object",
@@ -573,6 +639,131 @@
           "skipped"
         ],
         "title": "IngestReportOut"
+      },
+      "ItemResult": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "repeat": {
+            "type": "integer",
+            "title": "Repeat"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "doc_recall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Recall"
+          },
+          "citation_validity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Validity"
+          },
+          "citation_precision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Precision"
+          },
+          "refusal_correct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Correct"
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms",
+            "default": 0.0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens",
+            "default": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens",
+            "default": 0
+          },
+          "llm_calls": {
+            "type": "integer",
+            "title": "Llm Calls",
+            "default": 0
+          },
+          "cached_calls": {
+            "type": "integer",
+            "title": "Cached Calls",
+            "default": 0
+          },
+          "degraded": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "repeat",
+          "status"
+        ],
+        "title": "ItemResult"
       },
       "LibraryDoc": {
         "properties": {
@@ -710,6 +901,11 @@
                 "type": "null"
               }
             ]
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
           }
         },
         "type": "object",
