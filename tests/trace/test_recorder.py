@@ -48,7 +48,9 @@ def test_totals_aggregate_usage() -> None:
 
 def test_save_load_roundtrip(tmp_path: Path) -> None:
     rec = RunRecorder("what?", {"model": "m"}, run_id="rid")
-    rec.record("plan", "planner", {"q": "what?"}, ["s1"], usage=Usage(input_tokens=1, output_tokens=2))
+    rec.record(
+        "plan", "planner", {"q": "what?"}, ["s1"], usage=Usage(input_tokens=1, output_tokens=2)
+    )
     path = rec.save(tmp_path / "runs")
     assert path == tmp_path / "runs" / "rid.json"
     loaded = RunRecorder.load(path)

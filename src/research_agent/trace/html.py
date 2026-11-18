@@ -46,9 +46,7 @@ def render_run_html(run: Run) -> str:
     rows = []
     for s in run.steps:
         width = max(0.0, min(100.0, s.latency_ms / max_ms * 100))
-        usage = (
-            f"<div>usage: {_json(s.usage.model_dump())}</div>" if s.usage is not None else ""
-        )
+        usage = f"<div>usage: {_json(s.usage.model_dump())}</div>" if s.usage is not None else ""
         rows.append(
             f'<div class="step"><div class="row">'
             f'<span class="idx">{s.idx}</span>'
@@ -61,8 +59,7 @@ def render_run_html(run: Run) -> str:
             f"<b>output</b><pre>{_json(s.output)}</pre></details></div>"
         )
     legend = " ".join(
-        f'<span class="chip" style="background:{colour[a]}">{html.escape(a)}</span>'
-        for a in agents
+        f'<span class="chip" style="background:{colour[a]}">{html.escape(a)}</span>' for a in agents
     )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'

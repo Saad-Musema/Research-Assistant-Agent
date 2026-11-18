@@ -143,7 +143,12 @@ class RunRecorder:
             )
             raise
         self._append(
-            kind, agent, input, handle.output, started, (time.perf_counter() - t0) * 1000,
+            kind,
+            agent,
+            input,
+            handle.output,
+            started,
+            (time.perf_counter() - t0) * 1000,
             handle.usage,
         )
 
