@@ -48,6 +48,9 @@ class ArxivAPIClient:
         import arxiv
 
         dest_dir.mkdir(parents=True, exist_ok=True)
+        existing = dest_dir / f"{arxiv_id}.pdf"
+        if existing.exists() and existing.stat().st_size > 0:
+            return existing
         paper = next(arxiv.Client().results(arxiv.Search(id_list=[arxiv_id])))
         return Path(paper.download_pdf(dirpath=str(dest_dir), filename=f"{arxiv_id}.pdf"))
 
