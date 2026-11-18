@@ -6,6 +6,7 @@ from research_agent.config import Settings
 from research_agent.crew.analyst import Analyst
 from research_agent.crew.base import Budget, BudgetExceeded, ToolAgent, structured_call
 from research_agent.crew.critic import Critic, check_citations
+from research_agent.crew.evidence import EvidenceStore
 from research_agent.crew.librarian import make_librarian
 from research_agent.crew.messages import (
     AgentResult,
@@ -24,7 +25,7 @@ from research_agent.crew.status import decide_status
 from research_agent.crew.text import cited_eids
 from research_agent.crew.tools import ToolContext, ToolRegistry
 from research_agent.crew.writer import Writer
-from research_agent.llm.base import LLM, LLMError, Message
+from research_agent.llm.base import LLM, LLMError, Message, ReplayMiss
 from research_agent.trace.recorder import RunRecorder
 from research_agent.types import Evidence
 
@@ -52,6 +53,7 @@ class _Run:
     critic: Critic
     task_ids: count = field(default_factory=lambda: count(1))
     comparison: list[ComparisonRow] = field(default_factory=list)
+    found: list[str] = field(default_factory=list)
 
 
 class Crew:
@@ -64,6 +66,9 @@ class Crew:
         self.settings = settings
 
     def run(self, question: str, recorder: RunRecorder) -> Brief:
+        self.ctx.evidence = EvidenceStore()
+        self.ctx.ingested = []
+        self.ctx.ingest_budget = self.settings.scout_ingest_budget
         run = self._start(question, recorder)
         if not self._nothing_to_search():
             self._research(run)
@@ -80,11 +85,11 @@ class Crew:
             question=question,
             recorder=recorder,
             budget=budget,
-            librarian=make_librarian(*args, s.agent_max_steps),
-            scout=make_scout(*args, s.agent_max_steps),
-            analyst=Analyst(self.llm, recorder, budget),
-            writer=Writer(self.llm, recorder, budget),
-            critic=Critic(self.llm, recorder, budget),
+            librarian=make_librarian(*args, s.agent_max_steps, s.temperature),
+            scout=make_scout(*args, s.agent_max_steps, s.temperature),
+            analyst=Analyst(self.llm, recorder, budget, s.temperature),
+            writer=Writer(self.llm, recorder, budget, s.temperature),
+            critic=Critic(self.llm, recorder, budget, s.temperature),
         )
 
     def _research(self, run: _Run) -> None:
@@ -109,9 +114,17 @@ class Crew:
                     Message(role="user", content=run.question),
                 ]
                 plan = structured_call(
-                    self.llm, run.recorder, run.budget, "planner", messages, Plan
+                    self.llm,
+                    run.recorder,
+                    run.budget,
+                    "planner",
+                    messages,
+                    Plan,
+                    temperature=self.settings.temperature,
                 )
                 output: dict[str, object] = {}
+            except ReplayMiss:
+                raise
             except (LLMError, BudgetExceeded) as e:
                 plan, output = fallback, {"fallback": f"{type(e).__name__}: {e}"}
             plan = self._restrict_routes(plan)
@@ -129,13 +142,15 @@ class Crew:
     def _gather(self, run: _Run, plan: Plan) -> None:
         for sub in plan.sub_questions:
             for agent_name in ROUTES[sub.route]:
+                if run.budget.exhausted():
+                    return
                 agent = run.scout if agent_name == "scout" else run.librarian
                 self._delegate(run, agent, f"{sub.text}\nGather evidence; cite E-ids.", sub.id)
 
     def _delegate(
         self, run: _Run, agent: ToolAgent, instruction: str, sub_id: str | None = None
     ) -> AgentResult:
-        return self._handoff(
+        result = self._handoff(
             run,
             agent.name,
             instruction,
@@ -143,6 +158,8 @@ class Crew:
             lambda task, result: result,
             sub_id,
         )
+        run.found.extend(e for e in result.evidence_ids if e not in run.found)
+        return result
 
     # Stage 3: compare
 
@@ -153,7 +170,7 @@ class Crew:
             run,
             "analyst",
             "Compare the papers in the evidence.",
-            lambda task: run.analyst.compare(run.question, self.ctx.evidence),
+            lambda task: self._compare_or_skip(run),
             lambda task, rows: AgentResult(
                 task_id=task.task_id,
                 agent="analyst",
@@ -163,25 +180,26 @@ class Crew:
             ),
         )
 
+    def _compare_or_skip(self, run: _Run) -> list[ComparisonRow]:
+        try:
+            return run.analyst.compare(run.question, self.ctx.evidence, run.found)
+        except ReplayMiss:
+            raise
+        except LLMError:
+            return []
+
     def _library_docs(self) -> set[str]:
         return {e.doc_id for e in self.ctx.evidence.all() if e.source == "library"}
 
     # Stage 4: write and review
 
     def _write(self, run: _Run, unsupported: list[str]) -> Draft:
-        # The Writer's call may overrun the budget by one so a run always ends with a draft.
+        # Writer calls may overrun the budget (they are still counted) so a run ends with a draft.
         return self._handoff(
             run,
             "writer",
             f"Answer the question: {run.question}",
-            lambda task: run.writer.write(
-                run.question,
-                self.ctx.evidence,
-                run.comparison,
-                [],
-                unsupported or None,
-                allow_overrun=True,
-            ),
+            lambda task: self._write_or_refuse(run, unsupported),
             lambda task, draft: AgentResult(
                 task_id=task.task_id,
                 agent="writer",
@@ -190,6 +208,27 @@ class Crew:
                 ok=not draft.refused,
             ),
         )
+
+    def _write_or_refuse(self, run: _Run, unsupported: list[str]) -> Draft:
+        try:
+            return run.writer.write(
+                run.question,
+                self.ctx.evidence,
+                run.comparison,
+                [],
+                unsupported or None,
+                allow_overrun=True,
+                priority=run.found,
+            )
+        except ReplayMiss:
+            raise
+        except LLMError as e:
+            return Draft(
+                answer_markdown=f"The crew could not compose an answer ({type(e).__name__}).",
+                claims=[],
+                gaps=[run.question],
+                refused=True,
+            )
 
     def _review(self, run: _Run, draft: Draft) -> Critique:
         critique = self._handoff(
@@ -212,10 +251,13 @@ class Crew:
     def _critique_or_unverified(self, run: _Run, draft: Draft) -> Critique:
         try:
             return run.critic.critique(draft, self.ctx.evidence)
-        except BudgetExceeded:
+        except ReplayMiss:
+            raise
+        except (BudgetExceeded, LLMError) as e:
+            reason = "budget exhausted" if isinstance(e, BudgetExceeded) else type(e).__name__
             invalid, mismatches = check_citations(draft, self.ctx.evidence)
             verdicts = [
-                ClaimVerdict(claim=c.text, supported=False, reason="not verified: budget exhausted")
+                ClaimVerdict(claim=c.text, supported=False, reason=f"not verified: {reason}")
                 for c in draft.claims
             ]
             return Critique(
@@ -291,11 +333,11 @@ def _draft_eids(draft: Draft) -> list[str]:
 
 
 def _eid_num(eid: str) -> int:
-    return int(eid[1:])
+    return int(eid[1:]) if eid[1:].isdigit() else 0
 
 
 def _exhausted(budget: Budget) -> bool:
-    return budget.llm_calls >= budget.max_llm_calls
+    return budget.exhausted()
 
 
 def _follow_ups(unsupported: list[ClaimVerdict]) -> list[tuple[str, str]]:

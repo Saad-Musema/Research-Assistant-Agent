@@ -12,7 +12,12 @@ QUOTE = "exponential storage capacity"  # 28 chars
 def _store() -> EvidenceStore:
     s = EvidenceStore()
     meta = DocMeta("d", "Doc", "file", "/p")
-    s.add_chunk(Chunk("c1", "d", 0, "Modern  Hopfield networks have Exponential\nStorage Capacity.", 1, None), meta)
+    s.add_chunk(
+        Chunk(
+            "c1", "d", 0, "Modern  Hopfield networks have Exponential\nStorage Capacity.", 1, None
+        ),
+        meta,
+    )
     return s
 
 
@@ -42,7 +47,7 @@ def test_check_citations_quote_mismatch() -> None:
 
 def test_critic_forces_unsupported_without_valid_eids() -> None:
     llm = FakeLLM(
-        [fake_text('{"verdicts": [{"claim": "ok", "supported": true, "reason": "r"}]}')]
+        [fake_text('{"verdicts": [{"claim_index": 1, "supported": true, "reason": "r"}]}')]
     )
     d = Draft(
         answer_markdown="[E1] [E9]",

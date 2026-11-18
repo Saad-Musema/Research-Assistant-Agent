@@ -1,5 +1,5 @@
 from research_agent.crew.base import Budget, structured_call
-from research_agent.crew.evidence import EvidenceStore
+from research_agent.crew.evidence import PROMPT_EVIDENCE_CHARS, EvidenceStore
 from research_agent.crew.messages import ComparisonRow, Draft
 from research_agent.crew.prompts import WRITER_PROMPT
 from research_agent.llm.base import LLM, Message
@@ -9,10 +9,13 @@ NO_EVIDENCE = "No supporting evidence found in the library or arXiv for this que
 
 
 class Writer:
-    def __init__(self, llm: LLM, recorder: RunRecorder, budget: Budget) -> None:
+    def __init__(
+        self, llm: LLM, recorder: RunRecorder, budget: Budget, temperature: float = 0.2
+    ) -> None:
         self.llm = llm
         self.recorder = recorder
         self.budget = budget
+        self.temperature = temperature
 
     def write(
         self,
@@ -23,10 +26,14 @@ class Writer:
         unsupported: list[str] | None = None,
         *,
         allow_overrun: bool = False,
+        priority: list[str] | None = None,
     ) -> Draft:
         if not evidence.all():
             return Draft(answer_markdown=NO_EVIDENCE, claims=[], gaps=[question], refused=True)
-        parts = [f"Question: {question}", f"Evidence:\n{evidence.render()}"]
+        parts = [
+            f"Question: {question}",
+            f"Evidence:\n{evidence.render(total_chars=PROMPT_EVIDENCE_CHARS, first=priority)}",
+        ]
         if comparison:
             rows = "\n".join(
                 f"- {r.paper}: method={r.method}; data={r.data}; result={r.result} "
@@ -47,5 +54,12 @@ class Writer:
             Message(role="user", content="\n\n".join(parts)),
         ]
         return structured_call(
-            self.llm, self.recorder, self.budget, "writer", messages, Draft, allow_overrun
+            self.llm,
+            self.recorder,
+            self.budget,
+            "writer",
+            messages,
+            Draft,
+            allow_overrun,
+            self.temperature,
         )

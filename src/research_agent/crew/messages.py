@@ -1,7 +1,8 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from research_agent.crew.text import clean_eids
 from research_agent.types import Evidence
 
 Status = Literal["supported", "partial", "refused"]
@@ -41,10 +42,14 @@ class ComparisonRow(BaseModel):
     result: str
     eids: list[str]
 
+    _clean_eids = field_validator("eids")(clean_eids)
+
 
 class Claim(BaseModel):
     text: str
     eids: list[str]
+
+    _clean_eids = field_validator("eids")(clean_eids)
 
 
 class Draft(BaseModel):

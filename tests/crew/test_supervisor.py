@@ -29,7 +29,7 @@ def draft(eid: str = "E1") -> LLMResponse:
 
 
 def verdict(supported: bool, follow_up: str | None = None) -> LLMResponse:
-    v = {"claim": "They store patterns.", "supported": supported, "reason": "r"}
+    v = {"claim_index": 1, "supported": supported, "reason": "r"}
     if follow_up:
         v["follow_up_query"] = follow_up
     return fake_text(json.dumps({"verdicts": [v]}))

@@ -1,7 +1,10 @@
+import re
 from typing import Literal
 
 from research_agent.arxiv_client import ArxivPaper
 from research_agent.types import Chunk, DocMeta, Evidence
+
+PROMPT_EVIDENCE_CHARS = 24000
 
 
 class EvidenceStore:
@@ -47,10 +50,39 @@ class EvidenceStore:
     def all(self) -> list[Evidence]:
         return list(self._items.values())
 
-    def render(self, eids: list[str] | None = None, max_chars: int = 1200) -> str:
+    def render(
+        self,
+        eids: list[str] | None = None,
+        max_chars: int = 1200,
+        total_chars: int | None = None,
+        first: list[str] | None = None,
+    ) -> str:
+        """Evidence as `<evidence>` blocks; `first` ids lead, and `total_chars` caps the output."""
         items = self.all() if eids is None else [e for i in eids if (e := self.get(i))]
-        blocks = []
+        if first:
+            rank = {eid: n for n, eid in enumerate(first)}
+            items = sorted(items, key=lambda e: rank.get(e.eid, len(rank)))
+        blocks: list[str] = []
+        used = 0
         for e in items:
-            page = f" (p. {e.page})" if e.page is not None else ""
-            blocks.append(f"[{e.eid}] {e.title}{page}\n{e.text[:max_chars]}")
-        return "\n\n".join(blocks)
+            block = _block(e, max_chars)
+            if blocks and total_chars is not None and used + len(block) > total_chars:
+                break
+            blocks.append(block)
+            used += len(block)
+        return "\n".join(blocks)
+
+
+_EID_TAG = re.compile(r"\[(E\d+)\]")
+
+
+def sanitise(text: str) -> str:
+    """Neutralise text that could spoof an evidence tag or an evidence id."""
+    return _EID_TAG.sub(r"(\1)", text).replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _block(e: Evidence, max_chars: int) -> str:
+    title = sanitise(e.title).replace('"', "'")
+    page = f' page="{e.page}"' if e.page is not None else ""
+    head = f'<evidence id="{e.eid}" source="{e.source}" title="{title}"{page}>'
+    return f"{head}\n{sanitise(e.text[:max_chars])}\n</evidence>"

@@ -51,4 +51,5 @@ def test_writer_budget_exhausted_raises_unless_overrun() -> None:
 def test_writer_records_output_on_span() -> None:
     rec = RunRecorder("q", {})
     Writer(FakeLLM([fake_text(DRAFT)]), rec, Budget(5, 5)).write("q?", _store(), [], [])
-    assert rec.run().steps[0].output["answer_markdown"] == "A [E1]"
+    step = rec.run().steps[0]
+    assert step.kind == "llm" and step.output["text"] == DRAFT
