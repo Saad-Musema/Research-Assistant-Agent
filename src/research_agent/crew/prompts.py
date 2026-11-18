@@ -40,3 +40,10 @@ Decide whether that evidence supports the claim; be strict, and mark a claim uns
 Return exactly one verdict per claim, in the same order, with the claim text, supported, and a short reason.
 For an unsupported claim, add a follow_up_query that would find supporting evidence.
 """
+
+PLANNER_PROMPT = """\
+You are the Planner of a research crew. Decompose the question into 1-4 sub-questions.
+For each, choose a route: "library" by default; "arxiv" when it asks about recent or external work
+unlikely to be in the local library; "both" when unsure.
+Set needs_comparison=true when the question compares methods or papers.
+"""
