@@ -213,3 +213,5 @@ runs/
 data/index/
 data/cache/
 data/library.db
+
+.claude/worktrees/
