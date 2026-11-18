@@ -71,8 +71,13 @@ def tool_context(
 def library_counts(settings: Settings) -> tuple[int, int]:
     """(docs, chunks) read from the store alone, without loading any model."""
     assert settings.db_path is not None
+    if not settings.db_path.exists():
+        return 0, 0
     store = ChunkStore(settings.db_path)
-    return len(store.list_docs()), store.count_chunks()
+    try:
+        return len(store.list_docs()), store.count_chunks()
+    finally:
+        store.close()
 
 
 def ask(
@@ -85,11 +90,16 @@ def ask(
     on_step: Callable[[Step], None] | None = None,
     run_id: str | None = None,
     evidence_sink: list[Evidence] | None = None,
+    tags: dict[str, str] | None = None,
 ) -> tuple[Brief, Path]:
     ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
-    config = settings.model_dump(mode="json", exclude={"api_key"})
+    config = {**settings.model_dump(mode="json", exclude={"api_key"}), **(tags or {})}
     recorder = RunRecorder(question, config, run_id=run_id, on_step=on_step)
-    brief = Crew(llm, services.registry, ctx, settings).run(question, recorder)
+    try:
+        brief = Crew(llm, services.registry, ctx, settings).run(question, recorder)
+    except BaseException:
+        recorder.save(settings.runs_dir)  # keep the partial trace of a failed run
+        raise
     trace_path = recorder.save(settings.runs_dir)
     trace_path.with_name(f"{recorder.run_id}.brief.json").write_text(
         brief.model_dump_json(indent=2), encoding="utf-8"

@@ -370,3 +370,26 @@ def test_in_progress_run_is_visible_in_health_and_detail(
     assert client.get("/api/health").json()["active_run_id"] is None
     done = client.get(f"/api/runs/{run_id}").json()
     assert done["running"] is False
+
+
+def test_whitespace_question_rejected_and_127_origin_allowed(
+    tmp_settings: Settings, services: Services
+) -> None:
+    client = _client(tmp_settings, services)
+    assert client.post("/api/ask", json={"question": "   "}).status_code == 422
+    assert client.post("/api/ask", json={"question": "x" * 2001}).status_code == 422
+    res = client.get("/api/health", headers={"Origin": "http://127.0.0.1:3000"})
+    assert res.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+
+
+def test_eval_traces_hidden_from_runs_list(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    from research_agent.app import ask
+
+    _seed(services, tmp_path)
+    ask(
+        tmp_settings, QUESTION, llm=FakeLLM(_script()), services=services,
+        arxiv_enabled=False, tags={"eval_item": "q1"},
+    )  # fmt: skip
+    assert _client(tmp_settings, services).get("/api/runs").json() == []

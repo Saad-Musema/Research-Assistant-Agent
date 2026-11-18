@@ -71,6 +71,7 @@ def _run_one(
             services=services,
             arxiv_enabled=arxiv_enabled,
             evidence_sink=sink,
+            tags={"eval_item": item.id},
         )
         run = RunRecorder.load(trace_path)
     except Exception as e:  # noqa: BLE001 - one failing item must not stop the eval

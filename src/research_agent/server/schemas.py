@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from research_agent.crew.messages import Brief
 from research_agent.eval.runner import EvalReport
@@ -8,7 +8,9 @@ from research_agent.trace.recorder import Run
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1)
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=2000)
     arxiv_enabled: bool = True
 
 

@@ -99,7 +99,7 @@ def create_app(
     app = FastAPI(title="Research crew API")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000"],
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -220,6 +220,8 @@ def create_app(
                 continue
             try:
                 raw = json.loads(p.read_text(encoding="utf-8"))
+                if raw.get("config", {}).get("eval_item"):
+                    continue
                 brief = read_brief(p.stem)
                 out.append(
                     RunSummary(

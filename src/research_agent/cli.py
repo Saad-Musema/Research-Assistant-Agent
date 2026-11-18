@@ -12,15 +12,15 @@ from rich.table import Table
 from research_agent.app import ask as run_ask
 from research_agent.app import (
     build_services,
+    fetch_arxiv_ids,
     library_counts,
-    tool_context,
 )
 from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
 from research_agent.eval.dataset import load_dataset
 from research_agent.eval.runner import EvalReport, report_path, run_eval
-from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
-from research_agent.llm.base import ReplayMiss, ToolCall
+from research_agent.ingest.ingestor import skip_reason
+from research_agent.llm.base import ReplayMiss
 from research_agent.llm.factory import make_llm
 from research_agent.trace.html import render_run_html
 from research_agent.trace.recorder import RunRecorder
@@ -53,8 +53,8 @@ def ingest(paths: Annotated[list[Path], typer.Argument(help="Files or directorie
         else:
             try:
                 meta = services.ingestor.ingest_path(path)
-            except (UnsupportedFormat, EmptyDocument) as e:
-                table.add_row(path.name, "[yellow]skipped[/yellow]", str(e))
+            except Exception as e:  # noqa: BLE001 - report any bad file, do not traceback
+                table.add_row(path.name, "[yellow]skipped[/yellow]", escape(skip_reason(e)))
             else:
                 table.add_row(meta.doc_id, "[green]added[/green]", "")
     console.print(table)
@@ -67,17 +67,14 @@ def fetch_arxiv(ids: Annotated[list[str], typer.Argument(help="arXiv ids")]) -> 
     """Download arXiv papers and add them to the library."""
     settings = get_settings()
     services = build_services(settings)
-    ctx = tool_context(settings, services, ingest_budget=max(len(ids), 1))
-    failed = False
-    for n, arxiv_id in enumerate(ids):
-        outcome = services.registry.call(
-            ToolCall(id=f"fetch_{n}", name="ingest_arxiv", arguments={"arxiv_id": arxiv_id}), ctx
-        )
-        failed |= not outcome.ok
-        style = "green" if outcome.ok else "red"
-        console.print(f"[{style}]{arxiv_id}[/{style}]: {escape(outcome.text)}", highlight=False)
-    services.retriever.save()
-    if failed:
+    report = fetch_arxiv_ids(settings, services, ids)
+    table = Table("arxiv id", "result", "reason")
+    for arxiv_id in report.added:
+        table.add_row(arxiv_id, "[green]added[/green]", "")
+    for arxiv_id, reason in report.skipped:
+        table.add_row(arxiv_id, "[yellow]skipped[/yellow]", escape(reason))
+    console.print(table)
+    if report.skipped:
         raise typer.Exit(1)
 
 

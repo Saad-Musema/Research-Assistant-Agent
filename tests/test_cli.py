@@ -180,3 +180,28 @@ def test_ask_replay_miss_exits_3_without_key(
     assert res.exit_code == 3, res.output
     assert "Not in the replay cache" in res.output
     assert "Traceback" not in res.output
+
+
+def test_info_does_not_create_database(env: Settings) -> None:
+    assert env.db_path is not None
+    res = runner.invoke(cli.app, ["info"])
+    assert res.exit_code == 0, res.output
+    assert not env.db_path.exists()
+
+
+def test_ingest_corrupt_pdf_is_reported_not_raised(env: Settings, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.pdf"
+    bad.write_bytes(b"not a pdf")
+    res = runner.invoke(cli.app, ["ingest", str(bad)])
+    assert res.exit_code == 0, res.output
+    assert "skipped" in res.output
+
+
+def test_failed_run_keeps_partial_trace(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    offline = env.model_copy(update={"provider": "openai_compat", "model": "m"})
+    monkeypatch.setattr(cli, "get_settings", lambda: offline)
+    runner.invoke(cli.app, ["ask", QUESTION, "--replay", "--no-arxiv"])
+    assert len(list(env.runs_dir.glob("*.json"))) == 1
