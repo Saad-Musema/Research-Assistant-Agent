@@ -213,5 +213,12 @@ runs/
 data/index/
 data/cache/
 data/library.db
+<<<<<<< HEAD
 
 .claude/worktrees/
+=======
+web/node_modules/
+web/.next/
+>>>>>>> track/web
+web/AGENTS.md
+web/CLAUDE.md
