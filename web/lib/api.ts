@@ -9,17 +9,12 @@ import type {
   Step,
   StreamHandlers,
 } from "./types";
-import healthFx from "../fixtures/health.json";
-import runsFx from "../fixtures/runs.json";
-import runDetailFx from "../fixtures/run-detail.json";
-import libraryFx from "../fixtures/library.json";
-import evalFx from "../fixtures/eval-latest.json";
-
 export const USE_FIXTURES = process.env.NEXT_PUBLIC_USE_FIXTURES === "1";
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export const REPLAY_INTERVAL_MS = 300;
+const MAX_RECONNECTS = 2;
 
 export class ApiError extends Error {
   status: number;
@@ -51,23 +46,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const fxDetail = runDetailFx as unknown as RunDetail;
+// Fixtures are loaded lazily so live builds never fetch them.
+const fx = {
+  health: async () => (await import("../fixtures/health")).default,
+  runs: async () => (await import("../fixtures/runs")).default,
+  detail: async () => (await import("../fixtures/run-detail")).default,
+  library: async () => (await import("../fixtures/library")).default,
+  eval: async () => (await import("../fixtures/eval-latest")).default,
+};
 
-export function getHealth(): Promise<Health> {
-  if (USE_FIXTURES) return Promise.resolve(healthFx as Health);
+export async function getHealth(): Promise<Health> {
+  if (USE_FIXTURES) return fx.health();
   return request<Health>("/api/health");
 }
 
-export function listRuns(): Promise<RunSummary[]> {
-  if (USE_FIXTURES) return Promise.resolve(runsFx as RunSummary[]);
+export async function listRuns(): Promise<RunSummary[]> {
+  if (USE_FIXTURES) return fx.runs();
   return request<RunSummary[]>("/api/runs");
 }
 
 export async function getRun(runId: string): Promise<RunDetail> {
   if (USE_FIXTURES) {
-    const known = (runsFx as RunSummary[]).some((r) => r.run_id === runId);
-    if (!known) throw new ApiError(404, "run not found");
-    const summary = (runsFx as RunSummary[]).find((r) => r.run_id === runId)!;
+    const [runsFx, fxDetail] = await Promise.all([fx.runs(), fx.detail()]);
+    const summary = runsFx.find((r) => r.run_id === runId);
+    if (!summary) throw new ApiError(404, "run not found");
     if (runId === fxDetail.run.run_id) return fxDetail;
     // other fixture runs reuse the detail payload under their own header
     return {
@@ -81,6 +83,7 @@ export async function getRun(runId: string): Promise<RunDetail> {
       brief: summary.status
         ? { ...fxDetail.brief!, run_id: runId, question: summary.question, status: summary.status }
         : null,
+      running: false,
     };
   }
   return request<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`);
@@ -92,7 +95,7 @@ export async function ask(
 ): Promise<{ run_id: string }> {
   if (USE_FIXTURES) {
     await sleep(150);
-    return { run_id: fxDetail.run.run_id };
+    return { run_id: (await fx.detail()).run.run_id };
   }
   return request<{ run_id: string }>("/api/ask", {
     method: "POST",
@@ -101,9 +104,8 @@ export async function ask(
   });
 }
 
-export function getLibrary(): Promise<{ docs: LibraryDoc[] }> {
-  if (USE_FIXTURES)
-    return Promise.resolve(libraryFx as unknown as { docs: LibraryDoc[] });
+export async function getLibrary(): Promise<{ docs: LibraryDoc[] }> {
+  if (USE_FIXTURES) return fx.library();
   return request<{ docs: LibraryDoc[] }>("/api/library");
 }
 
@@ -140,8 +142,8 @@ export async function ingestArxiv(ids: string[]): Promise<IngestReport> {
   });
 }
 
-export function getEvalLatest(): Promise<EvalReport> {
-  if (USE_FIXTURES) return Promise.resolve(evalFx as unknown as EvalReport);
+export async function getEvalLatest(): Promise<EvalReport> {
+  if (USE_FIXTURES) return fx.eval();
   return request<EvalReport>("/api/eval/latest");
 }
 
@@ -153,6 +155,7 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
     `${API_URL}/api/runs/${encodeURIComponent(runId)}/events`,
   );
   let finished = false;
+  let retries = 0;
   const finish = () => {
     finished = true;
     es.close();
@@ -186,7 +189,13 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
       h.onError?.(body?.message ?? "run failed");
       return;
     }
+    // The server replays from step 0 and the hook dedupes by idx, so a short
+    // blip can be ridden out by letting EventSource reconnect.
     if (!finished) {
+      if (es.readyState === EventSource.CONNECTING && retries < MAX_RECONNECTS) {
+        retries += 1;
+        return;
+      }
       finish();
       h.onError?.("Connection to the run stream was lost");
     }
@@ -199,19 +208,21 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
 }
 
 function mockStream(h: StreamHandlers): () => void {
-  const { run, brief } = fxDetail;
-  let i = 0;
   let stopped = false;
-  const timer = setInterval(() => {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  fx.detail().then(({ run, brief }) => {
     if (stopped) return;
-    if (i < run.steps.length) {
-      h.onStep?.(run.steps[i++]);
-      return;
-    }
-    clearInterval(timer);
-    if (brief) h.onBrief?.(brief);
-    h.onDone?.();
-  }, REPLAY_INTERVAL_MS);
+    let i = 0;
+    timer = setInterval(() => {
+      if (i < run.steps.length) {
+        h.onStep?.(run.steps[i++]);
+        return;
+      }
+      clearInterval(timer);
+      if (brief) h.onBrief?.(brief);
+      h.onDone?.();
+    }, REPLAY_INTERVAL_MS);
+  });
   return () => {
     stopped = true;
     clearInterval(timer);
