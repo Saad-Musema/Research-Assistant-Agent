@@ -8,9 +8,9 @@ from research_agent.crew.evidence import EvidenceStore
 from research_agent.crew.messages import Brief
 from research_agent.crew.supervisor import Crew
 from research_agent.crew.tools import ToolContext, ToolRegistry, default_registry
-from research_agent.ingest.ingestor import Ingestor
+from research_agent.ingest.ingestor import Ingestor, IngestReport
 from research_agent.ingest.store import ChunkStore
-from research_agent.llm.base import LLM
+from research_agent.llm.base import LLM, ToolCall
 from research_agent.retrieval.embedders import Embedder, SentenceTransformerEmbedder
 from research_agent.retrieval.retriever import HybridRetriever
 from research_agent.trace.recorder import RunRecorder, Step
@@ -84,10 +84,11 @@ def ask(
     services: Services,
     arxiv_enabled: bool = True,
     on_step: Callable[[Step], None] | None = None,
+    run_id: str | None = None,
 ) -> tuple[Brief, Path]:
     ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
     config = settings.model_dump(mode="json", exclude={"api_key"})
-    recorder = RunRecorder(question, config, on_step=on_step)
+    recorder = RunRecorder(question, config, run_id=run_id, on_step=on_step)
     brief = Crew(llm, services.registry, ctx, settings).run(question, recorder)
     trace_path = recorder.save(settings.runs_dir)
     trace_path.with_name(f"{recorder.run_id}.brief.json").write_text(
@@ -96,3 +97,19 @@ def ask(
     if ctx.ingested:
         services.retriever.save()
     return brief, trace_path
+
+
+def fetch_arxiv_ids(settings: Settings, services: Services, ids: list[str]) -> IngestReport:
+    """Download arXiv papers into the library through the ingest_arxiv tool."""
+    ctx = tool_context(settings, services, ingest_budget=max(len(ids), 1))
+    report = IngestReport()
+    for n, arxiv_id in enumerate(ids):
+        call = ToolCall(id=f"fetch_{n}", name="ingest_arxiv", arguments={"arxiv_id": arxiv_id})
+        outcome = services.registry.call(call, ctx)
+        if outcome.ok and arxiv_id in ctx.ingested:
+            report.added.append(arxiv_id)
+        else:
+            report.skipped.append((arxiv_id, outcome.text))
+    if ctx.ingested:
+        services.retriever.save()
+    return report

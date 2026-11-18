@@ -19,13 +19,22 @@ dependencies = [
     "rich",
     "pyyaml",
     "numpy",
+    "fastapi>=0.163.2",
+    "uvicorn[standard]>=0.54.0",
+    "python-multipart>=0.0.34",
+    "sse-starlette>=3.7.0",
 ]
 
 [project.scripts]
 ra = "research_agent.cli:app"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "mypy"]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+    "httpx>=0.28.1",
+]
 
 [build-system]
 requires = ["hatchling"]

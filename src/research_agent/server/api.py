@@ -1,0 +1,256 @@
+import json
+import re
+import secrets
+import threading
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from sse_starlette.sse import EventSourceResponse
+
+from research_agent.app import Services, ask, build_services, fetch_arxiv_ids, library_counts
+from research_agent.config import Settings
+from research_agent.crew.messages import Brief
+from research_agent.ingest.ingestor import IngestReport
+from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
+from research_agent.llm.base import LLM
+from research_agent.llm.factory import make_llm
+from research_agent.server.runs import RunHub
+from research_agent.server.schemas import (
+    ArxivRequest,
+    AskRequest,
+    AskResponse,
+    EvalReportOut,
+    Health,
+    IngestReportOut,
+    LibraryDoc,
+    LibraryResponse,
+    RunDetail,
+    RunSummary,
+)
+from research_agent.trace.recorder import Run, RunRecorder, Step
+
+_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PING_S = 15
+
+
+def _new_run_id() -> str:
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+
+
+def _report(r: IngestReport) -> IngestReportOut:
+    return IngestReportOut(added=r.added, skipped=r.skipped)
+
+
+def create_app(
+    settings: Settings,
+    *,
+    services: Services | None = None,
+    llm_factory: Callable[[], LLM] | None = None,
+    replay: bool = False,
+) -> FastAPI:
+    app = FastAPI(title="Research crew API")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    hub = RunHub()
+    run_lock = threading.Lock()
+    lib_lock = threading.Lock()
+    svc_lock = threading.Lock()
+    holder: dict[str, Services] = {} if services is None else {"s": services}
+    make: Callable[[], LLM] = llm_factory or (lambda: make_llm(settings, replay=replay))
+
+    def get_services() -> Services:
+        with svc_lock:
+            if "s" not in holder:
+                holder["s"] = build_services(settings)
+            return holder["s"]
+
+    def run_path(run_id: str) -> Path:
+        if not _ID_RE.match(run_id):
+            raise HTTPException(404, "run not found")
+        return settings.runs_dir / f"{run_id}.json"
+
+    def read_brief(run_id: str) -> dict[str, Any] | None:
+        p = settings.runs_dir / f"{run_id}.brief.json"
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+    @app.get("/api/health", response_model=Health)
+    def health() -> Health:
+        docs, chunks = library_counts(settings)
+        return Health(
+            provider=settings.provider,
+            model=settings.model or "",
+            docs=docs,
+            chunks=chunks,
+            replay=replay,
+        )
+
+    def worker(run_id: str, req: AskRequest, llm: LLM, svc: Services) -> None:
+        def on_step(step: Step) -> None:
+            hub.push(run_id, "step", step.model_dump(mode="json"))
+
+        try:
+            brief, _ = ask(
+                settings,
+                req.question,
+                llm=llm,
+                services=svc,
+                arxiv_enabled=req.arxiv_enabled,
+                on_step=on_step,
+                run_id=run_id,
+            )
+            hub.push(run_id, "brief", brief.model_dump(mode="json"))
+        except Exception as e:  # noqa: BLE001
+            hub.push(run_id, "error", {"message": f"{type(e).__name__}: {e}"})
+        finally:
+            hub.push(run_id, "done", {})
+            run_lock.release()
+
+    @app.post("/api/ask", status_code=202, response_model=AskResponse)
+    def start_run(req: AskRequest) -> AskResponse:
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a run is in progress")
+        started = False
+        try:
+            docs, _ = library_counts(settings)
+            if docs == 0:
+                raise HTTPException(400, "Library is empty")
+            try:
+                llm = make()
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            svc = get_services()
+            run_id = _new_run_id()
+            hub.create(run_id)
+            threading.Thread(
+                target=worker, args=(run_id, req, llm, svc), daemon=True, name=f"run-{run_id}"
+            ).start()
+            started = True
+            return AskResponse(run_id=run_id)
+        finally:
+            if not started:
+                run_lock.release()
+
+    async def from_hub(run_id: str) -> AsyncIterator[dict[str, str]]:
+        async for name, data in hub.subscribe(run_id):
+            yield {"event": name, "data": json.dumps(data)}
+
+    async def from_disk(run_id: str) -> AsyncIterator[dict[str, str]]:
+        run = RunRecorder.load(run_path(run_id))
+        for step in run.steps:
+            yield {"event": "step", "data": json.dumps(step.model_dump(mode="json"))}
+        brief = read_brief(run_id)
+        if brief is not None:
+            yield {"event": "brief", "data": json.dumps(brief)}
+        yield {"event": "done", "data": "{}"}
+
+    @app.get("/api/runs/{run_id}/events")
+    def run_events(run_id: str) -> EventSourceResponse:
+        if hub.has(run_id):
+            gen = from_hub(run_id)
+        elif run_path(run_id).exists():
+            gen = from_disk(run_id)
+        else:
+            raise HTTPException(404, "run not found")
+        return EventSourceResponse(gen, ping=_PING_S)
+
+    @app.get("/api/runs", response_model=list[RunSummary])
+    def list_runs() -> list[RunSummary]:
+        out: list[RunSummary] = []
+        for p in settings.runs_dir.glob("*.json"):
+            if p.name.endswith(".brief.json") or p.name.startswith("eval-"):
+                continue
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                brief = read_brief(p.stem)
+                out.append(
+                    RunSummary(
+                        run_id=raw["run_id"],
+                        question=raw["question"],
+                        created_at=raw["created_at"],
+                        status=brief["status"] if brief else None,
+                        totals=raw.get("totals", {}),
+                    )
+                )
+            except (OSError, ValueError, KeyError):
+                continue
+        out.sort(key=lambda r: (r.created_at, r.run_id), reverse=True)
+        return out
+
+    @app.get("/api/runs/{run_id}", response_model=RunDetail)
+    def run_detail(run_id: str) -> RunDetail:
+        path = run_path(run_id)
+        if not path.exists():
+            raise HTTPException(404, "run not found")
+        brief = read_brief(run_id)
+        return RunDetail(
+            run=Run.model_validate_json(path.read_text(encoding="utf-8")),
+            brief=None if brief is None else Brief.model_validate(brief),
+        )
+
+    @app.get("/api/library", response_model=LibraryResponse)
+    def library() -> LibraryResponse:
+        svc = get_services()
+        counts: dict[str, int] = {}
+        for c in svc.store.all_chunks():
+            counts[c.doc_id] = counts.get(c.doc_id, 0) + 1
+        return LibraryResponse(
+            docs=[
+                LibraryDoc(
+                    doc_id=d.doc_id,
+                    title=d.title,
+                    origin=d.origin,
+                    path=d.path,
+                    authors=list(d.authors),
+                    year=d.year,
+                    n_chunks=counts.get(d.doc_id, 0),
+                )
+                for d in svc.store.list_docs()
+            ]
+        )
+
+    @app.post("/api/library/upload", response_model=IngestReportOut)
+    def upload(files: list[UploadFile] = File(...)) -> IngestReportOut:  # noqa: B008
+        assert settings.papers_dir is not None
+        svc = get_services()
+        report = IngestReport()
+        settings.papers_dir.mkdir(parents=True, exist_ok=True)
+        with lib_lock:
+            for f in files:
+                name = Path(f.filename or "").name
+                if not name or name.startswith("."):
+                    report.skipped.append((f.filename or "", "invalid file name"))
+                    continue
+                dest = settings.papers_dir / name
+                dest.write_bytes(f.file.read())
+                try:
+                    meta = svc.ingestor.ingest_path(dest)
+                except (UnsupportedFormat, EmptyDocument) as e:
+                    dest.unlink(missing_ok=True)
+                    report.skipped.append((name, str(e)))
+                else:
+                    report.added.append(meta.doc_id)
+        return _report(report)
+
+    @app.post("/api/library/arxiv", response_model=IngestReportOut)
+    def add_arxiv(req: ArxivRequest) -> IngestReportOut:
+        svc = get_services()
+        with lib_lock:
+            return _report(fetch_arxiv_ids(settings, svc, req.ids))
+
+    @app.get("/api/eval/latest", response_model=EvalReportOut)
+    def eval_latest() -> dict[str, Any]:
+        files = sorted(settings.runs_dir.glob("eval-*.json"), key=lambda p: p.name)
+        if not files:
+            raise HTTPException(404, "no eval report")
+        data: dict[str, Any] = json.loads(files[-1].read_text(encoding="utf-8"))
+        return data
+
+    return app
