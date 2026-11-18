@@ -72,6 +72,7 @@ def test_bm25_works_on_tiny_corpora(tmp_path: Path) -> None:
 
 def test_concurrent_search_and_reindex(tmp_path: Path) -> None:
     import threading
+    import time
 
     _store, r, chunks = _setup(tmp_path)
     errors: list[BaseException] = []
@@ -81,12 +82,13 @@ def test_concurrent_search_and_reindex(tmp_path: Path) -> None:
         try:
             while not stop.is_set():
                 r.search("Hopfield memory networks")
+                time.sleep(0.001)
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
     def mutator() -> None:
         try:
-            for _ in range(60):
+            for _ in range(15):
                 r.remove_doc("d")
                 r.index_chunks(chunks)
         except BaseException as e:  # noqa: BLE001

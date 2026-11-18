@@ -43,7 +43,7 @@ def _script() -> list:  # type: ignore[type-arg]
         "answer_markdown": "They store patterns [E1].",
         "claims": [{"text": "They store patterns.", "eids": ["E1"]}],
     }
-    verdict = {"verdicts": [{"claim": "They store patterns.", "supported": True, "reason": "r"}]}
+    verdict = {"verdicts": [{"claim_index": 1, "supported": True, "reason": "r"}]}
     return [
         fake_text(json.dumps(plan)),
         fake_tool("search_library", query="hopfield patterns"),
