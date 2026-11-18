@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Nav from "@/components/Nav";
+
+const sans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
   title: "Research Crew",
@@ -9,11 +13,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en">
-      <body className="min-h-screen md:flex">
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+      <body className="min-h-screen">
         <Nav />
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8">
-          <div className="mx-auto max-w-5xl">{children}</div>
+        <main className="mx-auto w-full max-w-[1400px] px-4 pb-16 pt-6 md:px-8">
+          {children}
         </main>
       </body>
     </html>

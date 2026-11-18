@@ -19,6 +19,17 @@ export function fmtDate(iso: string): string {
   });
 }
 
+export function fmtRelative(iso: string, now: number = Date.now()): string {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return iso;
+  const s = Math.round((now - t) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`;
+  return fmtDate(iso);
+}
+
 export function fmtMetric(v: number | null | undefined, digits = 2): string {
   return v == null ? "-" : v.toFixed(digits);
 }
