@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from research_agent.types import Usage
 
 __all__ = [
+    "INVALID_ARGS_KEY",
     "LLM",
     "LLMError",
     "LLMResponse",
@@ -15,6 +16,10 @@ __all__ = [
     "ToolsUnsupported",
     "Usage",
 ]
+
+
+# Marks tool arguments the model emitted as unparseable JSON; value is the raw text.
+INVALID_ARGS_KEY = "__invalid_json__"
 
 
 class ToolSpec(BaseModel):
@@ -59,7 +64,8 @@ class ReplayMiss(LLMError):
 
 
 class LLM(Protocol):
-    model: str
+    @property
+    def model(self) -> str: ...
 
     def chat(
         self,

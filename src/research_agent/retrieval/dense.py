@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import faiss
@@ -13,7 +14,7 @@ class DenseIndex:
 
     def __init__(self, dim: int) -> None:
         self.dim = dim
-        self._index = faiss.IndexFlatIP(dim)
+        self._index: faiss.Index = faiss.IndexFlatIP(dim)
         self._ids: list[str] = []
 
     @property
@@ -51,8 +52,13 @@ class DenseIndex:
 
     def save(self, dir: Path) -> None:
         dir.mkdir(parents=True, exist_ok=True)
-        faiss.write_index(self._index, str(dir / _INDEX_FILE))
-        (dir / _IDS_FILE).write_text(json.dumps(self._ids))
+        # write-then-replace so a crash never leaves a truncated file
+        index_tmp = dir / f"{_INDEX_FILE}.tmp"
+        ids_tmp = dir / f"{_IDS_FILE}.tmp"
+        faiss.write_index(self._index, str(index_tmp))
+        ids_tmp.write_text(json.dumps(self._ids))
+        os.replace(index_tmp, dir / _INDEX_FILE)
+        os.replace(ids_tmp, dir / _IDS_FILE)
 
     @classmethod
     def load(cls, dir: Path) -> "DenseIndex":
@@ -60,4 +66,6 @@ class DenseIndex:
         obj = cls(index.d)
         obj._index = index
         obj._ids = json.loads((dir / _IDS_FILE).read_text())
+        if index.ntotal != len(obj._ids):
+            raise ValueError(f"corrupt index: {index.ntotal} vectors but {len(obj._ids)} ids")
         return obj
