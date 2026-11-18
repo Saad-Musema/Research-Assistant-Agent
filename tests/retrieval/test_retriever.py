@@ -48,3 +48,66 @@ def test_modes_and_remove(tmp_path: Path) -> None:
     r.remove_doc("d")
     assert r.dense.size == 0
     assert r.search("Hopfield") == []
+
+
+def test_bm25_works_on_tiny_corpora(tmp_path: Path) -> None:
+    for n in (1, 2):
+        store = ChunkStore(tmp_path / f"s{n}.db")
+        chunks = [
+            Chunk(f"d{n}:{i:04d}", f"d{n}", i, "Hopfield associative memory" if i == 0 else f"other {i}", 1, None)
+            for i in range(n)
+        ]
+        store.add_document(DocMeta(f"d{n}", "T", "file", None), chunks)
+        r = HybridRetriever(store, HashEmbedder(), tmp_path / f"idx{n}")
+        r.index_chunks(chunks)
+        assert [h.chunk_id for h in r.search("hopfield", mode="sparse")] == [f"d{n}:0000"]
+
+
+def test_concurrent_search_and_reindex(tmp_path: Path) -> None:
+    import threading
+
+    store, r, chunks = _setup(tmp_path)
+    errors: list[BaseException] = []
+    stop = threading.Event()
+
+    def searcher() -> None:
+        try:
+            while not stop.is_set():
+                r.search("Hopfield memory networks")
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    def mutator() -> None:
+        try:
+            for _ in range(60):
+                r.remove_doc("d")
+                r.index_chunks(chunks)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+        finally:
+            stop.set()
+
+    threads = [threading.Thread(target=searcher) for _ in range(3)] + [
+        threading.Thread(target=mutator)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert r.dense.size == 20
+
+
+def test_open_reconciles_index_with_store(tmp_path: Path) -> None:
+    store, r, chunks = _setup(tmp_path)
+    r.save()
+    # a document committed to the store but never indexed, and a stale indexed doc
+    extra = [Chunk("e:0000", "e", 0, "quantum zebra crossing", 1, None)]
+    store.add_document(DocMeta("e", "E", "file", None), extra)
+    other = [c for c in chunks if c.chunk_id != "d:0007"]
+    store.add_document(DocMeta("d", "T", "file", None), other)
+    r2 = HybridRetriever.open(store, HashEmbedder(), tmp_path / "idx")
+    assert r2.dense.size == 20
+    assert "d:0007" not in r2.dense.ids
+    assert r2.search("zebra")[0].chunk_id == "e:0000"
+    assert all(store.get_chunk(h.chunk_id) for h in r2.search("generic filler", k=20))
