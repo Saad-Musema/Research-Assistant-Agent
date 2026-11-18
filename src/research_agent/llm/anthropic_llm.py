@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from research_agent.llm.base import LLMError, LLMResponse, Message, ToolCall, ToolSpec, Usage
+from research_agent.llm.base import INVALID_ARGS_KEY, LLMError, LLMResponse, Message, ToolCall, ToolSpec, Usage
 
 _MAX_TOKENS = 4096
 _SCHEMA_HINT = "Respond with only a JSON object matching this schema: "
@@ -74,7 +74,15 @@ class AnthropicLLM:
         except Exception as e:
             raise LLMError(str(e)) from e
         text = "".join(b.text for b in resp.content if b.type == "text")
-        calls = [ToolCall(id=b.id, name=b.name, arguments=dict(b.input)) for b in resp.content if b.type == "tool_use"]
+        calls = [
+            ToolCall(
+                id=b.id,
+                name=b.name,
+                arguments=b.input if isinstance(b.input, dict) else {INVALID_ARGS_KEY: str(b.input)},
+            )
+            for b in resp.content
+            if b.type == "tool_use"
+        ]
         return LLMResponse(
             text=text,
             tool_calls=calls,

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from research_agent.llm.base import (
+    INVALID_ARGS_KEY,
     LLMError,
     LLMResponse,
     Message,
@@ -14,6 +15,14 @@ from research_agent.llm.base import (
 )
 
 _SCHEMA_HINT = "Respond with only a JSON object matching this schema: "
+
+
+def _parse_arguments(raw: str | None) -> dict[str, Any]:
+    try:
+        args = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {INVALID_ARGS_KEY: raw}
+    return args if isinstance(args, dict) else {INVALID_ARGS_KEY: raw}
 
 
 def _status(exc: Exception) -> int | None:
@@ -138,9 +147,13 @@ class OpenAICompatLLM:
         return self._parse(resp)
 
     def _parse(self, resp: Any) -> LLMResponse:
+        if not getattr(resp, "choices", None):
+            raise LLMError("response contained no choices")
         msg = resp.choices[0].message
         calls = [
-            ToolCall(id=tc.id, name=tc.function.name, arguments=json.loads(tc.function.arguments or "{}"))
+            ToolCall(
+                id=tc.id, name=tc.function.name, arguments=_parse_arguments(tc.function.arguments)
+            )
             for tc in (msg.tool_calls or [])
         ]
         usage = getattr(resp, "usage", None)

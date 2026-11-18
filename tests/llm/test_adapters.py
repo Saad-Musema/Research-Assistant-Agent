@@ -165,3 +165,42 @@ def test_factory(tmp_settings: Settings, tmp_path: Path) -> None:
     assert isinstance(llm, CachedLLM) and llm.model == "m"
     s2 = Settings(data_dir=tmp_path, provider="anthropic", model="m", api_key="k")  # type: ignore[arg-type]
     assert isinstance(make_llm(s2, replay=True), CachedLLM)
+
+
+def _tool_call(arguments: str | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id="c1", function=SimpleNamespace(name="search_library", arguments=arguments)
+    )
+
+
+@pytest.mark.parametrize("raw", ['{"query": "tru', "null", "[1, 2]"])
+def test_openai_malformed_tool_arguments(raw: str) -> None:
+    llm = OpenAICompatLLM(
+        "m", None, "k", client=oa_client(lambda **kw: oa_response("", [_tool_call(raw)]))
+    )
+    r = llm.chat([Message(role="user", content="u")], tools=[TOOL])
+    assert r.tool_calls == [
+        ToolCall(id="c1", name="search_library", arguments={"__invalid_json__": raw})
+    ]
+
+
+def test_openai_empty_choices_is_llm_error() -> None:
+    empty = SimpleNamespace(choices=[], usage=None, model="m")
+    llm = OpenAICompatLLM("m", None, "k", client=oa_client(lambda **kw: empty))
+    with pytest.raises(LLMError):
+        llm.chat([Message(role="user", content="u")])
+
+
+def test_anthropic_non_dict_tool_input() -> None:
+    def create(**kw: Any) -> SimpleNamespace:
+        block = SimpleNamespace(type="tool_use", id="tu1", name="search_library", input='{"q": ')
+        return SimpleNamespace(
+            content=[block],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            model="claude-x",
+        )
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    llm = AnthropicLLM("claude-x", "k", client=client)
+    r = llm.chat([Message(role="user", content="u")], tools=[TOOL])
+    assert r.tool_calls[0].arguments == {"__invalid_json__": '{"q": '}
