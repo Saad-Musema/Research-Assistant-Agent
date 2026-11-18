@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -209,7 +209,7 @@ __marimo__/
 # Working artifacts (specs, plans)
 docs/superpowers/
 .superpowers/
-runs/
+/runs/
 data/index/
 data/cache/
 data/library.db
