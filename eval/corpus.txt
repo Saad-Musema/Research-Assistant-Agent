@@ -1,0 +1,23 @@
+# Demo library: arXiv ids verified against the arXiv API on 2026-11-18.
+# Predictive coding
+2006.04182 # Predictive Coding Approximates Backprop along Arbitrary Computation Graphs (Millidge et al., 2020)
+2107.12979 # Predictive Coding: a Theoretical and Experimental Review (Millidge et al., 2021)
+2109.08063 # Associative Memories via Predictive Coding (Salvatori et al., 2021)
+# Continual learning
+1612.00796 # Overcoming catastrophic forgetting in neural networks (Kirkpatrick et al., 2016)
+1703.04200 # Continual Learning Through Synaptic Intelligence (Zenke et al., 2017)
+1706.08840 # Gradient Episodic Memory for Continual Learning (Lopez-Paz & Ranzato, 2017)
+1606.04671 # Progressive Neural Networks (Rusu et al., 2016)
+1802.07569 # Continual Lifelong Learning with Neural Networks: A Review (Parisi et al., 2018)
+1904.07734 # Three scenarios for continual learning (van de Ven & Tolias, 2019)
+# Predictive coding x continual learning
+2407.17305 # Continual Learning with Hebbian Plasticity in Sparse and Predictive Coding Networks: A Survey and Perspective (2024)
+1810.09391 # A neuro-inspired architecture for unsupervised continual learning based on online clustering and hierarchical predictive coding (2018)
+# Transformers and associative memory
+1706.03762 # Attention Is All You Need (Vaswani et al., 2017)
+2008.02217 # Hopfield Networks is All You Need (Ramsauer et al., 2020)
+# Retrieval-augmented and agentic LLMs
+2005.11401 # Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (Lewis et al., 2020)
+2210.03629 # ReAct: Synergizing Reasoning and Acting in Language Models (Yao et al., 2022)
+2401.15884 # Corrective Retrieval Augmented Generation (Yan et al., 2024)
+2310.11511 # Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection (Asai et al., 2023)
