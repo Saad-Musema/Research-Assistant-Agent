@@ -21,7 +21,9 @@ def _draft(eids: list[str], refused: bool = False, n: int = 1) -> Draft:
 
 def _crit(*flags: bool, invalid: list[str] | None = None) -> Critique:
     return Critique(
-        verdicts=[ClaimVerdict(claim=f"c{i}", supported=f, reason="r") for i, f in enumerate(flags)],
+        verdicts=[
+            ClaimVerdict(claim=f"c{i}", supported=f, reason="r") for i, f in enumerate(flags)
+        ],
         invalid_citations=invalid or [],
     )
 

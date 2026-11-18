@@ -16,9 +16,7 @@ def test_scout_ingests_then_library_finds(tool_ctx: ToolContext) -> None:
             fake_text("ingested and searched"),
         ]
     )
-    scout = make_scout(
-        llm, default_registry(), RunRecorder("q", {}), Budget(20, 20)
-    )
+    scout = make_scout(llm, default_registry(), RunRecorder("q", {}), Budget(20, 20))
     task = AgentTask(task_id="t", agent="scout", instruction="find replay papers")
     res = scout.run(task, tool_ctx)
     assert res.ok and tool_ctx.ingested == ["2402.00002"]
@@ -27,9 +25,7 @@ def test_scout_ingests_then_library_finds(tool_ctx: ToolContext) -> None:
 
 
 def test_librarian_tools_are_restricted() -> None:
-    lib = make_librarian(
-        FakeLLM([]), default_registry(), RunRecorder("q", {}), Budget(5, 5)
-    )
+    lib = make_librarian(FakeLLM([]), default_registry(), RunRecorder("q", {}), Budget(5, 5))
     assert lib.tool_names == ["search_library", "read_chunk"]
 
 

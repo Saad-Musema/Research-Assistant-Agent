@@ -12,7 +12,14 @@ from research_agent.crew.tools import (
     ToolRegistry,
     default_registry,
 )
-from research_agent.llm.base import INVALID_ARGS_KEY, LLMError, LLMResponse, Message, ReplayMiss, ToolsUnsupported
+from research_agent.llm.base import (
+    INVALID_ARGS_KEY,
+    LLMError,
+    LLMResponse,
+    Message,
+    ReplayMiss,
+    ToolsUnsupported,
+)
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
 from research_agent.llm.openai_compat import _to_openai_messages
 from research_agent.trace.recorder import RunRecorder
@@ -63,9 +70,7 @@ def test_json_mode_history_has_no_tool_calls(tool_ctx: ToolContext) -> None:
 
 
 def test_tools_probe_happens_once_per_run(tool_ctx: ToolContext) -> None:
-    llm = FakeLLM(
-        [_unsupported, fake_text('{"final":"one"}'), fake_text('{"final":"two"}')]
-    )
+    llm = FakeLLM([_unsupported, fake_text('{"final":"one"}'), fake_text('{"final":"two"}')])
     agent, rec, budget = _agent(llm)
     assert agent.run(TASK, tool_ctx).summary == "one"
     assert not budget.tools_supported
@@ -132,7 +137,12 @@ def test_structured_repair_is_charged_before_the_call() -> None:
     llm = FakeLLM([fake_text("nope"), fake_text('{"value": 1}')])
     with pytest.raises(BudgetExceeded):
         structured_call(
-            llm, RunRecorder("q", {}), Budget(1, 5), "w", [Message(role="user", content="x")], Answer
+            llm,
+            RunRecorder("q", {}),
+            Budget(1, 5),
+            "w",
+            [Message(role="user", content="x")],
+            Answer,
         )
     assert len(llm.calls) == 1
 
@@ -172,8 +182,13 @@ def test_temperature_reaches_every_call(tool_ctx: ToolContext) -> None:
     seen: list[float] = []
 
     class Spy(FakeLLM):
-        def chat(self, messages: list[Message], tools: Any = None, json_schema: Any = None,
-                 temperature: float = 0.2) -> LLMResponse:
+        def chat(
+            self,
+            messages: list[Message],
+            tools: Any = None,
+            json_schema: Any = None,
+            temperature: float = 0.2,
+        ) -> LLMResponse:
             seen.append(temperature)
             return super().chat(messages, tools, json_schema, temperature)
 

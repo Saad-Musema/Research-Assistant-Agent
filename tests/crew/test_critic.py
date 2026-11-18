@@ -12,7 +12,12 @@ QUOTE = "exponential storage capacity"  # 28 chars
 def _store() -> EvidenceStore:
     s = EvidenceStore()
     meta = DocMeta("d", "Doc", "file", "/p")
-    s.add_chunk(Chunk("c1", "d", 0, "Modern  Hopfield networks have Exponential\nStorage Capacity.", 1, None), meta)
+    s.add_chunk(
+        Chunk(
+            "c1", "d", 0, "Modern  Hopfield networks have Exponential\nStorage Capacity.", 1, None
+        ),
+        meta,
+    )
     return s
 
 

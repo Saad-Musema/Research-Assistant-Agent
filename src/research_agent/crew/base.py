@@ -14,12 +14,11 @@ from research_agent.llm.base import (
     Message,
     ReplayMiss,
     ToolCall,
-    ToolsUnsupported,
     ToolSpec,
+    ToolsUnsupported,
 )
 from research_agent.llm.structured import chat_structured, extract_json, parse_json_action
 from research_agent.trace.recorder import RunRecorder
-
 
 TOOL_OUTPUT_MAX_CHARS = 6000
 
@@ -157,9 +156,7 @@ class ToolAgent:
                 if json_mode:
                     messages.append(Message(role="assistant", content=resp.text))
                 else:
-                    messages.append(
-                        Message(role="assistant", content=resp.text, tool_calls=calls)
-                    )
+                    messages.append(Message(role="assistant", content=resp.text, tool_calls=calls))
                 for call in calls:
                     n_calls += 1
                     outcome = self._call_tool(call, ctx)
