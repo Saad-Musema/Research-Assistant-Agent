@@ -58,6 +58,15 @@ class ChunkStore:
                 [(c.chunk_id, c.doc_id, c.seq, c.text, c.page, c.section) for c in chunks],
             )
 
+    def remove_document(self, doc_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
+            self._conn.execute("DELETE FROM docs WHERE doc_id=?", (doc_id,))
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
     def get_chunk(self, chunk_id: str) -> Chunk | None:
         with self._lock:
             row = self._conn.execute(
