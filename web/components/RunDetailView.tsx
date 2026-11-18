@@ -6,10 +6,21 @@ import BriefPanel from "@/components/BriefPanel";
 import CrewTimeline from "@/components/CrewTimeline";
 import { REPLAY_INTERVAL_MS, getRun } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
-import { useFetch } from "@/lib/hooks";
+import { useFetch, useRunStream } from "@/lib/hooks";
 
 export default function RunDetailView({ runId }: { runId: string }) {
-  const { data, error, loading } = useFetch(() => getRun(runId), runId);
+  const { data, error, loading, reload } = useFetch(() => getRun(runId), runId);
+  const stream = useRunStream();
+  const running = data?.running === true;
+  const { start } = stream;
+
+  // An in-progress run has no file yet: follow it over SSE, then reload the saved one.
+  useEffect(() => {
+    if (running) start(runId);
+  }, [running, runId, start]);
+  useEffect(() => {
+    if (running && (stream.phase === "done" || stream.phase === "error")) reload();
+  }, [running, stream.phase, reload]);
   // null = show everything; a number = replay in progress
   const [shown, setShown] = useState<number | null>(null);
   const total = data?.run.steps.length ?? 0;
@@ -38,9 +49,11 @@ export default function RunDetailView({ runId }: { runId: string }) {
     );
   }
 
-  const { run, brief } = data;
+  const { run } = data;
+  const brief = running ? stream.brief : data.brief;
   const replaying = shown !== null;
-  const steps = replaying ? run.steps.slice(0, shown) : run.steps;
+  const liveSteps = stream.steps.length ? stream.steps : run.steps;
+  const steps = running ? liveSteps : replaying ? run.steps.slice(0, shown) : run.steps;
 
   return (
     <div className="space-y-5">
@@ -60,27 +73,36 @@ export default function RunDetailView({ runId }: { runId: string }) {
           <button
             type="button"
             onClick={() => setShown(0)}
-            disabled={replaying}
+            disabled={replaying || running}
             className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-2 disabled:opacity-40"
           >
-            {replaying ? "Replaying..." : "Replay"}
+            {running ? "Running..." : replaying ? "Replaying..." : "Replay"}
           </button>
         </div>
       </div>
 
       <CrewTimeline
         steps={steps}
-        live={replaying}
-        elapsedMs={replaying ? sumLatency(steps) : run.totals.latency_ms}
+        live={replaying || running}
+        elapsedMs={running ? stream.elapsedMs : wallMs(steps)}
       />
+      {running && stream.error && (
+        <p role="alert" className="text-sm text-bad">
+          Run failed: {stream.error}
+        </p>
+      )}
       {brief && !replaying && <BriefPanel brief={brief} />}
-      {!brief && !replaying && (
-        <p className="text-sm text-muted">This run has no brief (it may still be running or failed).</p>
+      {!brief && !replaying && !running && (
+        <p className="text-sm text-muted">This run has no brief (it may have failed).</p>
       )}
     </div>
   );
 }
 
-function sumLatency(steps: { latency_ms: number }[]): number {
-  return steps.reduce((a, s) => a + s.latency_ms, 0);
+/** Wall-clock span of the steps; summing latencies double-counts nested spans. */
+function wallMs(steps: { started_at: number; latency_ms: number }[]): number {
+  if (!steps.length) return 0;
+  const start = Math.min(...steps.map((s) => s.started_at));
+  const end = Math.max(...steps.map((s) => s.started_at + s.latency_ms / 1000));
+  return (end - start) * 1000;
 }

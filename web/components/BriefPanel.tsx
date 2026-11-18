@@ -41,6 +41,15 @@ export default function BriefPanel({ brief }: { brief: Brief }) {
         </span>
       </header>
 
+      {brief.degraded_reason && (
+        <p
+          role="alert"
+          className="mb-3 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn"
+        >
+          Degraded run: {brief.degraded_reason}. Parts of this brief may be missing or unchecked.
+        </p>
+      )}
+
       <div className="prose-brief">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}

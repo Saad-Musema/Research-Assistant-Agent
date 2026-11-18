@@ -1,4 +1,6 @@
-{
+import type { EvalReport } from "../lib/types";
+
+const fixture = {
   "config": {
     "provider": "example-provider",
     "model": "example-model-1",
@@ -145,4 +147,6 @@
     "latency_p95_ms": 15600,
     "errors": 0
   }
-}
+} satisfies EvalReport;
+
+export default fixture;

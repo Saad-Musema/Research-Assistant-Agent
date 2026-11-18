@@ -1,16 +1,18 @@
-[
+import type { RunSummary } from "../lib/types";
+
+const fixture = [
   {
     "run_id": "run-20261118-101403-a1b2c3",
     "question": "Has anyone combined predictive coding with continual learning to reduce catastrophic forgetting?",
     "created_at": "2026-11-18T10:14:03Z",
     "status": "partial",
     "totals": {
-      "llm_calls": 6,
-      "cached_calls": 0,
+      "llm_calls": 9,
+      "cached_calls": 1,
       "tool_calls": 3,
-      "input_tokens": 11577,
-      "output_tokens": 1651,
-      "latency_ms": 12672
+      "input_tokens": 14277,
+      "output_tokens": 1795,
+      "latency_ms": 36305
     }
   },
   {
@@ -55,4 +57,6 @@
       "latency_ms": 3100
     }
   }
-]
+] satisfies RunSummary[];
+
+export default fixture;

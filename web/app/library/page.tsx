@@ -28,8 +28,8 @@ function ReportView({ report }: { report: IngestReport }) {
             <p className="text-muted">Nothing skipped.</p>
           ) : (
             <ul className="list-disc pl-5">
-              {report.skipped.map(([name, why]) => (
-                <li key={name} className="break-all">
+              {report.skipped.map(([name, why], i) => (
+                <li key={`${i}-${name}`} className="break-all">
                   {name} <span className="text-muted">- {why}</span>
                 </li>
               ))}

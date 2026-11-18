@@ -29,18 +29,127 @@ export interface Usage {
   output_tokens: number;
 }
 
-export interface Step {
-  idx: number;
-  kind: StepKind;
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface Message {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_calls: ToolCall[];
+  tool_call_id: string | null;
+}
+
+export interface LLMResponse {
+  text: string;
+  tool_calls: ToolCall[];
+  usage: Usage;
+  model: string;
+  cached: boolean;
+}
+
+export type Route = "library" | "arxiv" | "both";
+
+export interface SubQuestion {
+  id: string;
+  text: string;
+  route: Route;
+}
+
+export interface Plan {
+  sub_questions: SubQuestion[];
+  needs_comparison: boolean;
+  // set when the planner failed and the supervisor fell back to one sub-question
+  fallback?: string;
+}
+
+export interface AgentTask {
+  task_id: string;
+  agent: "librarian" | "scout" | "analyst" | "writer" | "critic";
+  instruction: string;
+  sub_question_id: string | null;
+}
+
+export interface AgentResult {
+  task_id: string;
   agent: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  input: any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  output: any;
+  summary: string;
+  evidence_ids: string[];
+  ok: boolean;
+  error: string | null;
+}
+
+export interface Claim {
+  text: string;
+  eids: string[];
+}
+
+export interface Draft {
+  answer_markdown: string;
+  claims: Claim[];
+  gaps: string[];
+  refused: boolean;
+}
+
+export interface ClaimVerdict {
+  claim: string;
+  supported: boolean;
+  reason: string;
+  follow_up_query: string | null;
+}
+
+export interface Critique {
+  verdicts: ClaimVerdict[];
+  invalid_citations: string[];
+  quote_mismatches: string[];
+}
+
+interface StepBase {
+  idx: number;
+  agent: string;
   started_at: number;
   latency_ms: number;
   usage: Usage | null;
 }
+
+export type PlanStep = StepBase & { kind: "plan"; input: string; output: Plan };
+export type HandoffStep = StepBase & {
+  kind: "handoff";
+  input: AgentTask;
+  output: AgentResult;
+};
+export type LlmStep = StepBase & {
+  kind: "llm";
+  input: Message[];
+  output: LLMResponse;
+};
+export type ToolStep = StepBase & {
+  kind: "tool";
+  input: { name: string; arguments: Record<string, unknown> };
+  output: string;
+};
+export type CritiqueStep = StepBase & {
+  kind: "critique";
+  input: Draft;
+  output: Critique;
+};
+export type FinalStep = StepBase & { kind: "final"; input: string; output: Brief };
+export type ErrorStep = StepBase & {
+  kind: "error";
+  input: unknown;
+  output: { error: string; span_kind: StepKind };
+};
+
+export type Step =
+  | PlanStep
+  | HandoffStep
+  | LlmStep
+  | ToolStep
+  | CritiqueStep
+  | FinalStep
+  | ErrorStep;
 
 export interface RunTotals {
   llm_calls: number;
@@ -91,6 +200,10 @@ export interface Brief {
   comparison: ComparisonRow[];
   gaps: string[];
   unsupported_claims: string[];
+  // every E-id the final draft cited, before validity filtering
+  cited_eids_raw: string[];
+  // set when a stage degraded on an LLM error, e.g. "writer: LLMError"
+  degraded_reason: string | null;
 }
 
 export interface RunSummary {
@@ -104,6 +217,8 @@ export interface RunSummary {
 export interface RunDetail {
   run: Run;
   brief: Brief | null;
+  // true while the run is in progress (run is built from buffered steps)
+  running: boolean;
 }
 
 export interface Health {
@@ -112,6 +227,7 @@ export interface Health {
   docs: number;
   chunks: number;
   replay: boolean;
+  active_run_id: string | null;
 }
 
 export interface DocMeta {

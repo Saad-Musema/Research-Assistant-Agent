@@ -1,4 +1,6 @@
-{
+import type { LibraryDoc } from "../lib/types";
+
+const fixture = {
   "docs": [
     {
       "doc_id": "example-a",
@@ -58,4 +60,6 @@
       "n_chunks": 17
     }
   ]
-}
+} satisfies { docs: LibraryDoc[] };
+
+export default fixture;
