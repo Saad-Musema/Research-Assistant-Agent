@@ -1,5 +1,4 @@
 import json
-import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -90,14 +89,17 @@ def chat_structured[T: BaseModel](
     return parsed
 
 
-def parse_json_action(text: str) -> ToolCall | None:
-    """Parse `{"action": name, "arguments": {...}}`; `{"final": ...}` yields None."""
+def parse_json_action(text: str, n_prior_calls: int = 0) -> ToolCall | None:
+    """Parse `{"action": name, "arguments": {...}}`; `{"final": ...}` yields None.
+
+    The call id is `call_<n_prior_calls>` so cache keys stay stable across runs.
+    """
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("action"), str):
         return None
     args = obj.get("arguments")
     return ToolCall(
-        id=f"json_{uuid.uuid4().hex[:8]}",
+        id=f"call_{n_prior_calls}",
         name=obj["action"],
         arguments=args if isinstance(args, dict) else {},
     )

@@ -60,3 +60,11 @@ def test_chat_structured_on_response_called_for_initial_and_repair() -> None:
         llm, [Message(role="user", content="go")], M, on_response=lambda r: seen.append(r.text)
     )
     assert seen == ["not json", '{"x": 3}']
+
+
+def test_parse_json_action_ids_are_deterministic() -> None:
+    text = '{"action": "search_library", "arguments": {}}'
+    a, b = parse_json_action(text), parse_json_action(text)
+    assert a is not None and b is not None and a.id == b.id == "call_0"
+    c = parse_json_action(text, n_prior_calls=3)
+    assert c is not None and c.id == "call_3"
