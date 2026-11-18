@@ -42,7 +42,7 @@ def test_check_citations_quote_mismatch() -> None:
 
 def test_critic_forces_unsupported_without_valid_eids() -> None:
     llm = FakeLLM(
-        [fake_text('{"verdicts": [{"claim": "ok", "supported": true, "reason": "r"}]}')]
+        [fake_text('{"verdicts": [{"claim_index": 1, "supported": true, "reason": "r"}]}')]
     )
     d = Draft(
         answer_markdown="[E1] [E9]",
