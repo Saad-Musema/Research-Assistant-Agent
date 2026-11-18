@@ -59,7 +59,8 @@ class ReplayMiss(LLMError):
 
 
 class LLM(Protocol):
-    model: str
+    @property
+    def model(self) -> str: ...
 
     def chat(
         self,
