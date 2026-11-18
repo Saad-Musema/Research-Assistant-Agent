@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 _BRACKET = re.compile(r"\[([^\[\]]*)\]")
 _EID = re.compile(r"\bE\d+\b")
@@ -17,7 +18,18 @@ def cited_eids(text: str) -> list[str]:
 
 
 def normalise(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
     return " ".join(text.translate(_CURLY).casefold().split())
+
+
+def clean_eids(raw: list[str]) -> list[str]:
+    """Pull `E<digits>` out of each entry, uppercase it, and drop entries without one."""
+    out: list[str] = []
+    for entry in raw:
+        for eid in _EID.findall(str(entry).upper()):
+            if eid not in out:
+                out.append(eid)
+    return out
 
 
 def quoted_spans(text: str, min_len: int = 20) -> list[str]:
