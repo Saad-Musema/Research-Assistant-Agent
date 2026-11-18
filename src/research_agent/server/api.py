@@ -246,11 +246,10 @@ def create_app(
             return _report(fetch_arxiv_ids(settings, svc, req.ids))
 
     @app.get("/api/eval/latest", response_model=EvalReportOut)
-    def eval_latest() -> dict[str, Any]:
+    def eval_latest() -> EvalReportOut:
         files = sorted(settings.runs_dir.glob("eval-*.json"), key=lambda p: p.name)
         if not files:
             raise HTTPException(404, "no eval report")
-        data: dict[str, Any] = json.loads(files[-1].read_text(encoding="utf-8"))
-        return data
+        return EvalReportOut.model_validate_json(files[-1].read_text(encoding="utf-8"))
 
     return app

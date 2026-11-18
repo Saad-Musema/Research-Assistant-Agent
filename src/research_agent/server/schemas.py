@@ -1,8 +1,9 @@
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from research_agent.crew.messages import Brief
+from research_agent.eval.runner import EvalReport
 from research_agent.trace.recorder import Run
 
 
@@ -59,4 +60,4 @@ class IngestReportOut(BaseModel):
     skipped: list[tuple[str, str]]
 
 
-EvalReportOut = dict[str, Any]
+EvalReportOut = EvalReport

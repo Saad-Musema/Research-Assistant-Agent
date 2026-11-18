@@ -17,6 +17,8 @@ from research_agent.app import (
 )
 from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
+from research_agent.eval.dataset import load_dataset
+from research_agent.eval.runner import EvalReport, report_path, run_eval
 from research_agent.ingest.loaders import EmptyDocument, UnsupportedFormat
 from research_agent.llm.base import ToolCall
 from research_agent.llm.factory import make_llm
@@ -131,6 +133,65 @@ def ask(
     _render_brief(brief, trace_path)
 
 
+def _render_eval(report: EvalReport) -> None:
+    s = report.summary
+    caption = (
+        f"model={report.config.get('model')} · repeats={report.repeats} · n_items={report.n_items}"
+    )
+    table = Table("metric", "mean", "std", "n", title="Eval summary", caption=caption)
+    for name in ("doc_recall", "citation_validity", "citation_precision", "refusal_correct"):
+        m = s[name]
+        table.add_row(name, f"{m['mean']:.3f}", f"{m['std']:.3f}", str(m["n"]))
+    console.print(table)
+    console.print(
+        f"latency p50/p95: {s['latency_p50_ms']:.0f} / {s['latency_p95_ms']:.0f} ms · "
+        f"tokens in/out: {s['mean_input_tokens']:.0f} / {s['mean_output_tokens']:.0f} · "
+        f"errors: {s['errors']}",
+        highlight=False,
+    )
+    console.print(f"Report: {report_path(report)}", highlight=False)
+
+
+@app.command("eval")
+def eval_(
+    dataset: Annotated[Path, typer.Argument(help="YAML eval dataset")],
+    repeats: Annotated[int, typer.Option(min=1, help="Independent runs per item")] = 3,
+    concurrency: Annotated[int, typer.Option(min=1, help="Parallel runs")] = 2,
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+    with_arxiv: Annotated[
+        bool, typer.Option("--with-arxiv", help="Allow arXiv access during the eval")
+    ] = False,
+) -> None:
+    """Run the eval dataset through the crew and report metrics."""
+    settings = get_settings()
+    try:
+        items = load_dataset(dataset)
+    except (OSError, ValueError) as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
+    docs, _ = library_counts(settings)
+    if docs == 0:
+        err.print(EMPTY_MSG, highlight=False)
+        raise typer.Exit(1)
+    services = build_services(settings)
+    try:
+        report = run_eval(
+            items,
+            settings,
+            llm_factory=lambda r: make_llm(
+                settings, replay=replay, salt="" if r == 0 else f"repeat-{r}"
+            ),
+            services=services,
+            repeats=repeats,
+            concurrency=concurrency,
+            arxiv_enabled=with_arxiv,
+        )
+    except ValueError as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(2) from e
+    _render_eval(report)
+
+
 @app.command()
 def trace(
     run_id: str,
@@ -168,9 +229,7 @@ def info() -> None:
     console.print(f"index size: {index_bytes / 1024:.1f} KiB", highlight=False)
     console.print(f"provider: {settings.provider}", highlight=False)
     console.print(f"model: {settings.model or '(unset)'}", highlight=False)
-    console.print(
-        f"cache: {cache_files} entries, {cache_bytes / 1024:.1f} KiB", highlight=False
-    )
+    console.print(f"cache: {cache_files} entries, {cache_bytes / 1024:.1f} KiB", highlight=False)
 
 
 @app.command()

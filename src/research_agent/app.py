@@ -14,6 +14,7 @@ from research_agent.llm.base import LLM, ToolCall
 from research_agent.retrieval.embedders import Embedder, SentenceTransformerEmbedder
 from research_agent.retrieval.retriever import HybridRetriever
 from research_agent.trace.recorder import RunRecorder, Step
+from research_agent.types import Evidence
 
 
 @dataclass
@@ -39,9 +40,7 @@ def build_services(
     if embedder is None:
         embedder = SentenceTransformerEmbedder(settings.embedding_model)
     retriever = HybridRetriever.open(store, embedder, settings.index_dir, settings.rrf_k)
-    ingestor = Ingestor(
-        store, retriever, settings.chunk_target_chars, settings.chunk_overlap_chars
-    )
+    ingestor = Ingestor(store, retriever, settings.chunk_target_chars, settings.chunk_overlap_chars)
     return Services(
         store=store,
         retriever=retriever,
@@ -85,6 +84,7 @@ def ask(
     arxiv_enabled: bool = True,
     on_step: Callable[[Step], None] | None = None,
     run_id: str | None = None,
+    evidence_sink: list[Evidence] | None = None,
 ) -> tuple[Brief, Path]:
     ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
     config = settings.model_dump(mode="json", exclude={"api_key"})
@@ -94,6 +94,8 @@ def ask(
     trace_path.with_name(f"{recorder.run_id}.brief.json").write_text(
         brief.model_dump_json(indent=2), encoding="utf-8"
     )
+    if evidence_sink is not None:
+        evidence_sink.extend(ctx.evidence.all())
     if ctx.ingested:
         services.retriever.save()
     return brief, trace_path

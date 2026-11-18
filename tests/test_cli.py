@@ -137,3 +137,34 @@ def test_fetch_arxiv_ingests_and_reports(env: Settings) -> None:
     assert res.exit_code == 1
     assert "2401.00001" in res.output and "9999.99999" in res.output
     assert "docs: 1" in runner.invoke(cli.app, ["info"]).output
+
+
+def test_eval_command_prints_table_with_caption_and_report(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    ds = tmp_path / "ds.yaml"
+    ds.write_text(f"- {{id: a, question: '{QUESTION}', answerable: true}}\n")
+    salts: list[str] = []
+
+    def fake_make(s: Settings, replay: bool = False, salt: str = "") -> FakeLLM:
+        salts.append(salt)
+        return FakeLLM(_script())
+
+    monkeypatch.setattr(cli, "make_llm", fake_make)
+    res = runner.invoke(cli.app, ["eval", str(ds), "--repeats", "2", "--concurrency", "1"])
+    assert res.exit_code == 0, res.output
+    assert salts == ["", "repeat-1"]
+    flat = " ".join(res.output.split())
+    assert "repeats=2" in flat and "model=fake" in flat and "n_items=1" in flat
+    assert "refusal_correct" in res.output
+    assert list(env.runs_dir.glob("eval-*.json"))
+
+
+def test_eval_command_bad_dataset_exits_1(env: Settings, tmp_path: Path) -> None:
+    ds = tmp_path / "ds.yaml"
+    ds.write_text(
+        "- {id: a, question: q, answerable: true}\n- {id: a, question: r, answerable: true}\n"
+    )
+    res = runner.invoke(cli.app, ["eval", str(ds)])
+    assert res.exit_code == 1 and "duplicate" in res.output

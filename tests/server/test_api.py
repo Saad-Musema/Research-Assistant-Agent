@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from research_agent.app import Services, build_services
 from research_agent.arxiv_client import ArxivPaper, FakeArxivClient
 from research_agent.config import Settings
+from research_agent.eval.runner import EvalReport
 from research_agent.llm.base import LLM
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
 from research_agent.retrieval.embedders import HashEmbedder
@@ -191,7 +192,14 @@ def test_upload_ingests_txt(tmp_settings: Settings, services: Services) -> None:
     res = client.post(
         "/api/library/upload",
         files=[
-            ("files", ("notes.txt", b"Notes\n\n" + b"Some text about alpha networks. " * 10, "text/plain")),
+            (
+                "files",
+                (
+                    "notes.txt",
+                    b"Notes\n\n" + b"Some text about alpha networks. " * 10,
+                    "text/plain",
+                ),
+            ),
             ("files", ("bad.xyz", b"nope", "application/octet-stream")),
         ],
     )
@@ -217,13 +225,20 @@ def test_arxiv_ingest(tmp_settings: Settings, services: Services) -> None:
     assert again["added"] == [] and again["skipped"][0][0] == "2401.00001"
 
 
+def _report(n: int) -> str:
+    summary = {"latency_p50_ms": 1.0, "latency_p95_ms": 2.0, "errors": 0}
+    return EvalReport(
+        config={}, repeats=1, n_items=n, per_item=[], summary=summary
+    ).model_dump_json()
+
+
 def test_eval_latest(tmp_settings: Settings, services: Services) -> None:
     client = _client(tmp_settings, services)
     assert client.get("/api/eval/latest").status_code == 404
     tmp_settings.runs_dir.mkdir(parents=True, exist_ok=True)
-    (tmp_settings.runs_dir / "eval-20260101-000000.json").write_text('{"n_items": 1}')
-    (tmp_settings.runs_dir / "eval-20260201-000000.json").write_text('{"n_items": 2}')
-    assert client.get("/api/eval/latest").json() == {"n_items": 2}
+    (tmp_settings.runs_dir / "eval-20260101-000000.json").write_text(_report(1))
+    (tmp_settings.runs_dir / "eval-20260201-000000.json").write_text(_report(2))
+    assert client.get("/api/eval/latest").json()["n_items"] == 2
 
 
 def test_cors_allows_frontend_origin(tmp_settings: Settings, services: Services) -> None:
