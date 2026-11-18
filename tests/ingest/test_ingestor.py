@@ -53,7 +53,7 @@ def test_ingest_dir_corrupt_pdf_does_not_abort_and_index_is_saved(tmp_path: Path
     _txt(d / "a-good.txt")
     (d / "b-corrupt.pdf").write_bytes(b"%PDF-1.4 not really a pdf")
     _txt(d / "c-good.txt")
-    store, r, ing = _ingestor(tmp_path)
+    store, _r, ing = _ingestor(tmp_path)
     report = ing.ingest_dir(d)
     assert report.added == ["a-good", "c-good"]
     assert [n for n, _ in report.skipped] == ["b-corrupt.pdf"]

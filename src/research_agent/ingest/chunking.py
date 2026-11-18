@@ -48,6 +48,8 @@ def chunk_document(
     target_chars: int = 1200,
     overlap_chars: int = 150,
 ) -> list[Chunk]:
+    if target_chars <= 0:
+        raise ValueError("target_chars must be positive")
     # (text, page, section) units: headings are merged into the following block
     units: list[tuple[str, int, str | None]] = []
     section: str | None = None
@@ -59,13 +61,17 @@ def chunk_document(
                 continue
             if _is_heading(block):
                 section = block
-                pending = (block, page_no) if pending is None else (f"{pending[0]}\n{block}", pending[1])
+                pending = (
+                    (block, page_no) if pending is None else (f"{pending[0]}\n{block}", pending[1])
+                )
                 continue
             if pending is not None:
                 head, head_page = pending
                 pieces = _split_long(block, target_chars)
                 pieces[0] = f"{head}\n{pieces[0]}"
-                units.extend((p, head_page if i == 0 else page_no, section) for i, p in enumerate(pieces))
+                units.extend(
+                    (p, head_page if i == 0 else page_no, section) for i, p in enumerate(pieces)
+                )
                 pending = None
             else:
                 units.extend((p, page_no, section) for p in _split_long(block, target_chars))

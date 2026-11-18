@@ -26,8 +26,12 @@ def _chunk(row: tuple) -> Chunk:
 def _doc(row: tuple) -> DocMeta:
     doc_id, title, origin, path, authors_json, year = row
     return DocMeta(
-        doc_id, title, cast(Literal["file", "arxiv"], origin), path,
-        tuple(json.loads(authors_json)), year,
+        doc_id,
+        title,
+        cast(Literal["file", "arxiv"], origin),
+        path,
+        tuple(json.loads(authors_json)),
+        year,
     )
 
 
@@ -50,8 +54,14 @@ class ChunkStore:
             self._conn.execute("DELETE FROM chunks WHERE doc_id=?", (meta.doc_id,))
             self._conn.execute(
                 "INSERT OR REPLACE INTO docs VALUES (?,?,?,?,?,?)",
-                (meta.doc_id, meta.title, meta.origin, meta.path,
-                 json.dumps(list(meta.authors)), meta.year),
+                (
+                    meta.doc_id,
+                    meta.title,
+                    meta.origin,
+                    meta.path,
+                    json.dumps(list(meta.authors)),
+                    meta.year,
+                ),
             )
             self._conn.executemany(
                 f"INSERT INTO chunks({_CHUNK_COLS}) VALUES (?,?,?,?,?,?)",

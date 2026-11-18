@@ -75,4 +75,3 @@ def load_document(path: Path) -> LoadedDoc:
     if suffix in (".txt", ".md"):
         return _load_text(path)
     raise UnsupportedFormat(f"unsupported file type: {suffix or path.name}")
-

@@ -42,9 +42,7 @@ def test_citation_precision() -> None:
         (False, "supported", True, False),
     ],
 )
-def test_refusal_correct_matrix(
-    answerable: bool, status: str, valid: bool, expected: bool
-) -> None:
+def test_refusal_correct_matrix(answerable: bool, status: str, valid: bool, expected: bool) -> None:
     assert refusal_correct(answerable, status, valid) is expected
 
 
@@ -66,3 +64,11 @@ def test_aggregate_ignores_none_and_uses_sample_std() -> None:
 def test_aggregate_edge_cases() -> None:
     assert aggregate([5.0]) == (5.0, 0.0, 1)
     assert aggregate([None]) == (0.0, 0.0, 0)
+
+
+def test_percentile_rejects_out_of_range_q() -> None:
+    import pytest
+
+    for q in (-1, 101):
+        with pytest.raises(ValueError):
+            percentile([1.0, 2.0], q)
