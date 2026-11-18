@@ -6,7 +6,12 @@ from research_agent.trace.recorder import RunRecorder
 
 
 def make_scout(
-    llm: LLM, registry: ToolRegistry, recorder: RunRecorder, budget: Budget, max_steps: int = 6
+    llm: LLM,
+    registry: ToolRegistry,
+    recorder: RunRecorder,
+    budget: Budget,
+    max_steps: int = 6,
+    temperature: float = 0.2,
 ) -> ToolAgent:
     return ToolAgent(
         "scout",
@@ -17,4 +22,5 @@ def make_scout(
         recorder,
         budget,
         max_steps,
+        temperature,
     )

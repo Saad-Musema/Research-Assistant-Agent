@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 
 from research_agent.crew.base import Budget, structured_call
-from research_agent.crew.evidence import EvidenceStore
+from research_agent.crew.evidence import PROMPT_EVIDENCE_CHARS, EvidenceStore
 from research_agent.crew.messages import Claim, ClaimVerdict, Critique, Draft
 from research_agent.crew.prompts import CRITIC_PROMPT
 from research_agent.crew.text import cited_eids, normalise, quoted_spans
@@ -34,9 +34,6 @@ def check_citations(draft: Draft, evidence: EvidenceStore) -> tuple[list[str], l
     return invalid, mismatches
 
 
-CRITIC_EVIDENCE_CHARS = 24000
-
-
 class Critic:
     def __init__(
         self, llm: LLM, recorder: RunRecorder, budget: Budget, temperature: float = 0.2
@@ -48,7 +45,9 @@ class Critic:
 
     def critique(self, draft: Draft, evidence: EvidenceStore) -> Critique:
         invalid, mismatches = check_citations(draft, evidence)
-        judged = [(i, c) for i, c in enumerate(draft.claims) if any(evidence.get(e) for e in c.eids)]
+        judged = [
+            (i, c) for i, c in enumerate(draft.claims) if any(evidence.get(e) for e in c.eids)
+        ]
         verdicts: dict[int, ClaimVerdict] = {
             i: ClaimVerdict(claim=c.text, supported=False, reason="no valid citation")
             for i, c in enumerate(draft.claims)
@@ -78,7 +77,7 @@ class Critic:
     def _judge(
         self, judged: list[tuple[int, Claim]], evidence: EvidenceStore
     ) -> dict[int, list[JudgedVerdict]]:
-        per_claim = max(CRITIC_EVIDENCE_CHARS // len(judged), 1200)
+        per_claim = max(PROMPT_EVIDENCE_CHARS // len(judged), 1200)
         blocks = []
         for n, (_, c) in enumerate(judged, 1):
             valid = [e for e in c.eids if evidence.get(e)]

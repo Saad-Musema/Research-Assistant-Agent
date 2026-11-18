@@ -4,6 +4,8 @@ from typing import Literal
 from research_agent.arxiv_client import ArxivPaper
 from research_agent.types import Chunk, DocMeta, Evidence
 
+PROMPT_EVIDENCE_CHARS = 24000
+
 
 class EvidenceStore:
     def __init__(self) -> None:
