@@ -249,6 +249,18 @@ def test_cors_allows_frontend_origin(tmp_settings: Settings, services: Services)
     assert res.headers["access-control-allow-origin"] == "http://localhost:3000"
 
 
+def test_cors_allows_any_local_port_but_not_remote(
+    tmp_settings: Settings, services: Services
+) -> None:
+    client = _client(tmp_settings, services)
+    ok = client.get("/api/health", headers={"Origin": "http://localhost:3001"})
+    assert ok.headers["access-control-allow-origin"] == "http://localhost:3001"
+    bad = client.get("/api/health", headers={"Origin": "http://evil.example:3000"})
+    assert "access-control-allow-origin" not in bad.headers
+    tricky = client.get("/api/health", headers={"Origin": "http://localhost.evil.example"})
+    assert "access-control-allow-origin" not in tricky.headers
+
+
 def test_serve_command_runs_uvicorn(
     tmp_settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
