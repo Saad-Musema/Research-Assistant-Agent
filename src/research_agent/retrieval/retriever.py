@@ -39,7 +39,13 @@ class HybridRetriever:
         cls, store: ChunkStore, embedder: Embedder, index_dir: Path, rrf_k: int = 60
     ) -> "HybridRetriever":
         if (index_dir / "ids.json").exists():
-            return cls(store, embedder, index_dir, rrf_k, dense=DenseIndex.load(index_dir))
+            dense = DenseIndex.load(index_dir)
+            if dense.dim != embedder.dim:
+                raise ValueError(
+                    f"index dimension {dense.dim} does not match embedder dimension "
+                    f"{embedder.dim}; re-ingest the library"
+                )
+            return cls(store, embedder, index_dir, rrf_k, dense=dense)
         return cls(store, embedder, index_dir, rrf_k)
 
     def _reconcile(self) -> None:

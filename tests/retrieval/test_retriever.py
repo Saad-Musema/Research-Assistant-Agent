@@ -54,7 +54,14 @@ def test_bm25_works_on_tiny_corpora(tmp_path: Path) -> None:
     for n in (1, 2):
         store = ChunkStore(tmp_path / f"s{n}.db")
         chunks = [
-            Chunk(f"d{n}:{i:04d}", f"d{n}", i, "Hopfield associative memory" if i == 0 else f"other {i}", 1, None)
+            Chunk(
+                f"d{n}:{i:04d}",
+                f"d{n}",
+                i,
+                "Hopfield associative memory" if i == 0 else f"other {i}",
+                1,
+                None,
+            )
             for i in range(n)
         ]
         store.add_document(DocMeta(f"d{n}", "T", "file", None), chunks)
@@ -66,7 +73,7 @@ def test_bm25_works_on_tiny_corpora(tmp_path: Path) -> None:
 def test_concurrent_search_and_reindex(tmp_path: Path) -> None:
     import threading
 
-    store, r, chunks = _setup(tmp_path)
+    _store, r, chunks = _setup(tmp_path)
     errors: list[BaseException] = []
     stop = threading.Event()
 
@@ -111,3 +118,26 @@ def test_open_reconciles_index_with_store(tmp_path: Path) -> None:
     assert "d:0007" not in r2.dense.ids
     assert r2.search("zebra")[0].chunk_id == "e:0000"
     assert all(store.get_chunk(h.chunk_id) for h in r2.search("generic filler", k=20))
+
+
+def test_open_rejects_dimension_mismatch(tmp_path: Path) -> None:
+    import pytest
+
+    store, r, _ = _setup(tmp_path)
+    r.save()
+    with pytest.raises(ValueError, match="dimension"):
+        HybridRetriever.open(store, HashEmbedder(dim=128), tmp_path / "idx")
+
+
+def test_dense_load_detects_truncated_ids(tmp_path: Path) -> None:
+    import json
+
+    import pytest
+
+    from research_agent.retrieval.dense import DenseIndex
+
+    _, r, _ = _setup(tmp_path)
+    r.save()
+    (tmp_path / "idx" / "ids.json").write_text(json.dumps(r.dense.ids[:-1]))
+    with pytest.raises(ValueError, match="corrupt"):
+        DenseIndex.load(tmp_path / "idx")
