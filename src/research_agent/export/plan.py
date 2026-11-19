@@ -6,7 +6,7 @@ from research_agent.crew.plan_messages import Direction, ResearchPlan
 from research_agent.export.html import _CSS, render_markdown_safe
 from research_agent.export.markdown import reference_line
 from research_agent.export.references import Reference, apply_labels, build_references
-from research_agent.types import DocMeta
+from research_agent.types import DocMeta, Evidence
 
 _LISTS = (
     ("Baselines", "baselines"),
@@ -21,9 +21,10 @@ _PLAN_CSS = ".nov{font-weight:600}.meta{color:#666;font-size:.9rem}"
 class _Refs:
     refs: list[Reference]
     labels: dict[str, str]
+    citations: list[Evidence]
 
     def text(self, s: str) -> str:
-        return apply_labels(s, self.labels)
+        return apply_labels(s, self.refs, self.citations)
 
     def eids(self, eids: list[str]) -> str:
         return " ".join(dict.fromkeys(self.labels.get(e, f"[{e}]") for e in eids))
@@ -51,12 +52,13 @@ def _build_refs(plan: ResearchPlan, docs: dict[str, DocMeta]) -> _Refs:
     pseudo = Brief(
         run_id=plan.run_id,
         question=plan.goal,
-        answer_markdown=" ".join(f"[{e}]" for e in _appearance(plan)),
+        # "|" keeps each id its own citation run so one unknown id cannot hide the others.
+        answer_markdown=" | ".join(f"[{e}]" for e in _appearance(plan)),
         status="supported",
         citations=plan.evidence,
     )
     refs, labels = build_references(pseudo, docs)
-    return _Refs(refs, labels)
+    return _Refs(refs, labels, plan.evidence)
 
 
 def _novelty_line(d: Direction, refs: _Refs) -> str:
