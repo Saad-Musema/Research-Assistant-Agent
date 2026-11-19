@@ -61,8 +61,14 @@ class PlanCrew:
     ) -> None:
         if self.ctx.store.count_chunks() == 0 and not self.ctx.arxiv_enabled:
             return
+        # Gathering gets what is left after the strategist and novelty checks are reserved.
+        reserve = 1 + NOVELTY_CALLS * self.settings.plan_max_directions
+        spend = Budget(
+            max_llm_calls=max(1, budget.max_llm_calls - reserve),
+            max_tool_steps=budget.max_tool_steps,
+        )
         crew = Crew(self.llm, self.registry, self.ctx, self.settings)
-        run = crew.start(goal, recorder, budget)
+        run = crew.start(goal, recorder, spend)
         try:
             crew.gather_evidence(run)
         except ReplayMiss:
@@ -72,6 +78,8 @@ class PlanCrew:
         except LLMError as e:
             degraded.append(f"gather: {type(e).__name__}")
         degraded.extend(run.degraded)
+        budget.llm_calls += spend.llm_calls
+        budget.tool_steps += spend.tool_steps
 
     def _reuse_evidence(
         self, recorder: RunRecorder, briefs: list[Brief], degraded: list[str]
