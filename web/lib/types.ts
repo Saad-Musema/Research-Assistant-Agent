@@ -136,6 +136,8 @@ export type CritiqueStep = StepBase & {
   output: Critique;
 };
 export type FinalStep = StepBase & { kind: "final"; input: string; output: Brief };
+/** The last step of a plan run carries the whole plan. */
+export type PlanFinalStep = StepBase & { kind: "final"; input: string; output: ResearchPlan };
 export type ErrorStep = StepBase & {
   kind: "error";
   input: unknown;
@@ -149,6 +151,7 @@ export type Step =
   | ToolStep
   | CritiqueStep
   | FinalStep
+  | PlanFinalStep
   | ErrorStep;
 
 export interface RunTotals {
@@ -212,6 +215,7 @@ export interface RunSummary {
   created_at: string;
   status: BriefStatus | null;
   totals: RunTotals;
+  kind?: "ask" | "plan";
 }
 
 export interface RunDetail {
@@ -228,6 +232,8 @@ export interface Health {
   chunks: number;
   replay: boolean;
   active_run_id: string | null;
+  active_kind?: "ask" | "plan" | null;
+  active_plan_id?: string | null;
 }
 
 export interface DocMeta {
@@ -294,6 +300,64 @@ export interface EvalReport {
 export interface StreamHandlers {
   onStep?: (step: Step) => void;
   onBrief?: (brief: Brief) => void;
+  onPlan?: (plan: ResearchPlan) => void;
   onError?: (message: string) => void;
   onDone?: () => void;
+}
+
+export type NoveltyVerdict = "novel" | "incremental" | "done_before";
+export type NoveltyScope = "library" | "library+arxiv";
+export type DirectionStatus = "draft" | "approved" | "rejected";
+
+export interface PriorWork {
+  doc_id: string;
+  title: string;
+  eids: string[];
+  how_it_differs: string;
+}
+
+export interface Novelty {
+  verdict: NoveltyVerdict;
+  reason: string;
+  eids: string[];
+  scope: NoveltyScope;
+}
+
+export interface Direction {
+  id: string;
+  title: string;
+  summary: string;
+  hypothesis: string;
+  falsifying_experiment: string;
+  smallest_experiment: string;
+  baselines: string[];
+  metrics: string[];
+  ablations: string[];
+  confounds: string[];
+  eids: string[];
+  novelty: Novelty | null;
+  prior_work: PriorWork[];
+  status: DirectionStatus;
+  note: string | null;
+}
+
+export interface ResearchPlan {
+  plan_id: string;
+  goal: string;
+  source_run_ids: string[];
+  directions: Direction[];
+  run_id: string;
+  created_at: string;
+  updated_at: string;
+  degraded_reason: string | null;
+  evidence: Evidence[];
+}
+
+export interface PlanSummary {
+  plan_id: string;
+  goal: string;
+  created_at: string;
+  n_directions: number;
+  approved: number;
+  rejected: number;
 }

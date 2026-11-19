@@ -12,6 +12,8 @@ export const AGENT_STYLE: Record<
   analyst: { label: "Analyst", role: "Compares methods and results", dot: "bg-analyst", text: "text-analyst" },
   writer: { label: "Writer", role: "Drafts the cited brief", dot: "bg-writer", text: "text-writer" },
   critic: { label: "Critic", role: "Checks every claim against its passage", dot: "bg-critic", text: "text-critic" },
+  strategist: { label: "Strategist", role: "Proposes falsifiable research directions", dot: "bg-strategist", text: "text-strategist" },
+  novelty: { label: "Novelty critic", role: "Checks each direction against prior work", dot: "bg-novelty", text: "text-novelty" },
 };
 
 /** Roles shown in the "How it works" strip. */
