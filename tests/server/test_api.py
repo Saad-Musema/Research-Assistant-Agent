@@ -566,7 +566,9 @@ def test_api_plan_export(tmp_settings: Settings, services: Services, tmp_path: P
     assert client.get("/api/plans/nope/export").status_code == 404
 
 
-def test_api_patch_note_semantics(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+def test_api_patch_note_semantics(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
     client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
     _events(client, run_id)
     url = f"/api/plans/{plan_id}/directions/d1"

@@ -11,6 +11,7 @@ from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 log = logging.getLogger(__name__)
 _LOCK = threading.RLock()
 
+
 class Unset:
     """Marks a note argument that was not provided, so the stored note is kept."""
 
@@ -62,7 +63,10 @@ class PlanStore:
         return sorted(plans, key=lambda p: p.created_at, reverse=True)
 
     def update_direction(
-        self, plan_id: str, direction_id: str, status: DirectionStatus,
+        self,
+        plan_id: str,
+        direction_id: str,
+        status: DirectionStatus,
         note: str | None | Unset = UNSET,
     ) -> ResearchPlan:
         with _LOCK:

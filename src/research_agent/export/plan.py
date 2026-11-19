@@ -88,6 +88,10 @@ def _fields(d: Direction) -> list[tuple[str, str]]:
     ]
 
 
+def _line(s: str) -> str:
+    return " ".join(s.split())
+
+
 def _heading(plan: ResearchPlan) -> str:
     approved = sum(1 for d in plan.directions if d.status == "approved")
     rejected = sum(1 for d in plan.directions if d.status == "rejected")
@@ -99,11 +103,11 @@ def _heading(plan: ResearchPlan) -> str:
 
 def plan_to_markdown(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
     refs = _build_refs(plan, docs)
-    out = [f"# Research plan: {plan.goal}", "", f"**{_heading(plan)}**", ""]
+    out = [f"# Research plan: {_line(plan.goal)}", "", f"**{_heading(plan)}**", ""]
     if plan.degraded_reason:
-        out += [f"> Degraded: {plan.degraded_reason}", ""]
+        out += [f"> Degraded: {_line(plan.degraded_reason)}", ""]
     for i, d in enumerate(plan.directions, 1):
-        out += [f"## {i}. {d.title} ({d.status})", "", refs.text(d.summary), ""]
+        out += [f"## {i}. {_line(d.title)} ({d.status})", "", refs.text(d.summary), ""]
         out += [f"**{label}:** {refs.text(text)}" for label, text in _fields(d)]
         for label, attr in _LISTS:
             items = getattr(d, attr)
@@ -118,7 +122,7 @@ def plan_to_markdown(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
                 f"- {p.title} {refs.number(p.doc_id, p.eids)}: {refs.text(p.how_it_differs)}"
             )
         if d.note:
-            out += ["", f"**Note:** {d.note}"]
+            out += ["", f"**Note:** {_line(d.note)}"]
         out.append("")
     if refs.refs:
         out += ["## References", ""] + [f"{r.n}. {reference_line(r)}" for r in refs.refs] + [""]

@@ -14,7 +14,7 @@ from research_agent.export.references import paper_key
 from research_agent.llm.base import LLM
 from research_agent.trace.recorder import RunRecorder
 
-CALLS_PER_ITEM = 4
+CALLS_PER_ITEM = 3
 
 
 class NoveltyItem(BaseModel):

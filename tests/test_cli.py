@@ -343,5 +343,7 @@ def test_cli_plan_set_keeps_note_and_clear_note_removes_it(
     assert note() == "why"
     both = ["plan-set", pid, "d1", "approved", "--note", "x", "--clear-note"]
     assert runner.invoke(cli.app, both).exit_code == 1
-    assert runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--clear-note"]).exit_code == 0
+    assert (
+        runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--clear-note"]).exit_code == 0
+    )
     assert note() is None
