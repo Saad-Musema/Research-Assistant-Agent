@@ -9,13 +9,13 @@ import type { Brief, Critique } from "@/lib/types";
 import CitationChip from "./CitationChip";
 import ComparisonTable from "./ComparisonTable";
 
-const CITE_GROUP = /\[(E\d+(?:\s*,\s*E\d+)*)\]/g;
+const CITE_GROUP = /\[\s*(E\d+(?:\s*[,;]\s*E\d+)*)\s*\]/g;
 
-/** Turn `[E1]` / `[E1, E2]` into markdown links with a `cite:` scheme. */
+/** Turn `[E1]` / `[E1, E2]` / `[E1; E2]` into markdown links with a `cite:` scheme. */
 export function linkCitations(md: string): string {
   return md.replace(CITE_GROUP, (_, group: string) =>
     group
-      .split(",")
+      .split(/[,;]/)
       .map((e) => e.trim())
       .map((e) => `[${e}](cite:${e})`)
       .join(" "),

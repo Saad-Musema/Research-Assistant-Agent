@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import type { NoveltyTone, NoveltyView } from "@/lib/plan-model";
+import { paperKey } from "@/lib/references";
 import type { Evidence } from "@/lib/types";
 import CitationChip from "./CitationChip";
 
@@ -89,7 +90,7 @@ export default function NoveltyBadge({
           {n > 0 && (
             <ul className="space-y-2.5">
               {view.prior.map((p) => {
-                const num = refs.get(p.doc_id);
+                const num = refs.get(paperKey(p.doc_id));
                 return (
                   <li key={p.doc_id} className="text-[13px] leading-relaxed">
                     <p className="font-medium leading-snug">
