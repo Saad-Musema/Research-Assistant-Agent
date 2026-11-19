@@ -1,6 +1,8 @@
+from pathlib import Path
+
 from research_agent.crew.messages import Brief
 from research_agent.trace.recorder import Run, Step
-from research_agent.types import DocMeta, Evidence, Usage
+from research_agent.types import DocMeta, Evidence
 
 KIRK = DocMeta(
     "1612.00796",
@@ -77,4 +79,9 @@ def make_run() -> Run:
 
 
 DOCS = {KIRK.doc_id: KIRK, LOCAL.doc_id: LOCAL}
-_ = Usage
+
+
+def save_run(runs_dir: Path, run_id: str = "r1") -> None:
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    (runs_dir / f"{run_id}.json").write_text(make_run().model_dump_json())
+    (runs_dir / f"{run_id}.brief.json").write_text(make_brief().model_dump_json())

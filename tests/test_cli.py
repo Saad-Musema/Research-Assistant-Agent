@@ -12,6 +12,7 @@ from research_agent.crew.messages import Brief
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
 from research_agent.retrieval.embedders import HashEmbedder
 from research_agent.trace.recorder import RunRecorder
+from tests.export.conftest import save_run
 
 runner = CliRunner()
 
@@ -205,3 +206,28 @@ def test_failed_run_keeps_partial_trace(
     monkeypatch.setattr(cli, "get_settings", lambda: offline)
     runner.invoke(cli.app, ["ask", QUESTION, "--replay", "--no-arxiv"])
     assert len(list(env.runs_dir.glob("*.json"))) == 1
+
+
+def test_cli_export_formats(env: Settings, tmp_path: Path) -> None:
+    save_run(env.runs_dir)
+    expect = {"md": "# Q?", "bib": "@misc{", "json": '"references"', "html": "<!doctype html>"}
+    for fmt, needle in expect.items():
+        res = runner.invoke(cli.app, ["export", "r1", "--format", fmt])
+        assert res.exit_code == 0, res.output
+        assert needle in res.stdout
+        out = tmp_path / f"out.{fmt}"
+        res = runner.invoke(cli.app, ["export", "r1", "--format", fmt, "--out", str(out)])
+        assert res.exit_code == 0, res.output
+        assert needle in out.read_text(encoding="utf-8")
+    assert runner.invoke(cli.app, ["export", "r1"]).stdout.startswith("# Q?")
+
+
+def test_cli_export_unknown_run_exits_1(env: Settings) -> None:
+    res = runner.invoke(cli.app, ["export", "nope"])
+    assert res.exit_code == 1
+    assert "No run nope" in res.output
+
+
+def test_cli_export_bad_format_rejected(env: Settings) -> None:
+    save_run(env.runs_dir)
+    assert runner.invoke(cli.app, ["export", "r1", "--format", "pdf"]).exit_code != 0

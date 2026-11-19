@@ -14,6 +14,7 @@ from research_agent.llm.base import LLM
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
 from research_agent.retrieval.embedders import HashEmbedder
 from research_agent.server.api import create_app
+from tests.export.conftest import save_run
 
 QUESTION = "What do Hopfield networks store?"
 PAPER = ArxivPaper("2401.00001", "Predictive Coding Survey", ("A. Author",), 2024, "abs", "u")
@@ -405,3 +406,23 @@ def test_eval_traces_hidden_from_runs_list(
         arxiv_enabled=False, tags={"eval_item": "q1"},
     )  # fmt: skip
     assert _client(tmp_settings, services).get("/api/runs").json() == []
+
+
+def test_api_export_headers_and_404(tmp_settings: Settings, services: Services) -> None:
+    save_run(tmp_settings.runs_dir)
+    client = _client(tmp_settings, services)
+    expect = {
+        "md": "text/markdown",
+        "bib": "application/x-bibtex",
+        "json": "application/json",
+        "html": "text/html",
+    }
+    for fmt, mime in expect.items():
+        res = client.get("/api/runs/r1/export", params={"format": fmt})
+        assert res.status_code == 200, fmt
+        assert res.headers["content-type"].startswith(mime)
+        assert res.headers["content-disposition"] == f'attachment; filename="r1.{fmt}"'
+    assert client.get("/api/runs/r1/export").headers["content-type"].startswith("text/markdown")
+    assert client.get("/api/runs/nope/export").status_code == 404
+    assert client.get("/api/runs/..%2Fx/export").status_code == 404
+    assert client.get("/api/runs/r1/export", params={"format": "pdf"}).status_code == 422
