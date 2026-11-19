@@ -7,6 +7,7 @@ import { deriveStages, groupTasks, runMetrics } from "@/lib/run-model";
 import type { Brief, Step } from "@/lib/types";
 import ActivityFeed from "./ActivityFeed";
 import BriefPanel, { BriefSkeleton } from "./BriefPanel";
+import ExportMenu from "./ExportMenu";
 import StageTracker from "./StageTracker";
 import StatusBadge from "./StatusBadge";
 import TraceDrawer from "./TraceDrawer";
@@ -29,6 +30,7 @@ export default function RunView({
   error,
   meta,
   actions,
+  exportRunId,
 }: {
   question: string;
   steps: Step[];
@@ -39,6 +41,8 @@ export default function RunView({
   error?: string | null;
   meta?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Shows the Export menu for this saved run. */
+  exportRunId?: string;
 }) {
   const [trace, setTrace] = useState(false);
   const view = useMemo(() => groupTasks(steps), [steps]);
@@ -70,6 +74,7 @@ export default function RunView({
           </div>
           <div className="flex items-center gap-2">
             {actions}
+            {exportRunId && brief && !live && <ExportMenu runId={exportRunId} />}
             <button
               type="button"
               onClick={() => setTrace(true)}

@@ -255,3 +255,43 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Print: always light, no app chrome, A4/Letter-safe margins */
+@page {
+  margin: 16mm 14mm;
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --background: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f1f1f5;
+    --border: #d9d9e0;
+    --border-strong: #b8b8c4;
+    --foreground: #16161d;
+    --muted: #4f4f5c;
+    --accent: #4f46e5;
+    --ok: #15803d;
+    --warn: #b45309;
+    --bad: #b91c1c;
+  }
+  body > header {
+    display: none !important;
+  }
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .print-sheet {
+    max-width: none !important;
+    font-size: 11pt;
+  }
+  .print-sheet section,
+  .print-sheet tr,
+  .print-sheet li {
+    break-inside: avoid;
+  }
+  .print-sheet h2 {
+    break-after: avoid;
+  }
+}
