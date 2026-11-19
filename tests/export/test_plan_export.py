@@ -94,3 +94,19 @@ def test_plan_export_handles_degraded_and_empty() -> None:
     plan = _plan(directions=[], evidence=[], degraded_reason="no valid directions")
     assert "no valid directions" in plan_to_markdown(plan, {})
     assert "<html" in plan_to_html(plan, {})
+
+
+def test_unverified_novelty_is_not_presented_as_prior_work() -> None:
+    plan = _plan()
+    plan.directions[2].novelty = Novelty(
+        verdict="incremental",
+        reason="not verified: library search failed",
+        eids=[],
+        scope="library",
+        verified=False,
+    )
+    plan.directions[2].prior_work = []
+    for out in (plan_to_markdown(plan, DOCS), plan_to_html(plan, DOCS)):
+        assert "Not verified: library search failed" in out
+        assert "an earlier work" not in out
+        assert "Incremental over: an" not in out

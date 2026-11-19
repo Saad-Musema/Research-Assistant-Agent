@@ -14,7 +14,6 @@ from research_agent.llm.base import LLM
 from research_agent.trace.recorder import RunRecorder
 
 CALLS_PER_ITEM = 4
-NOT_VERIFIED = "not verified"
 
 
 class NoveltyItem(BaseModel):
@@ -121,7 +120,7 @@ def run_novelty_eval(
                 reason=novelty.reason,
                 prior_work=doc_ids,
                 doc_recalled=bool(set(doc_ids) & set(item.expected_doc_ids)),
-                not_verified=novelty.reason.startswith(NOT_VERIFIED),
+                not_verified=not novelty.verified,
                 llm_calls=budget.llm_calls,
             )
         )

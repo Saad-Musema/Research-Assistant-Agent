@@ -327,7 +327,7 @@ def export(
 
 _NOVELTY_BADGE = {"novel": "green", "incremental": "yellow", "done_before": "red"}
 _NOVELTY_LABEL = {
-    "novel": "No closer prior work",
+    "novel": "No closer prior work found in",
     "incremental": "Incremental",
     "done_before": "Done before",
 }
@@ -357,8 +357,16 @@ def _render_plan(plan: ResearchPlan, path: Path | None = None) -> None:
         badge = "not checked"
         colour = "white"
         if n is not None:
-            colour = _NOVELTY_BADGE[n.verdict]
-            badge = f"{_NOVELTY_LABEL[n.verdict]} ({n.scope})"
+            if n.verified:
+                colour = _NOVELTY_BADGE[n.verdict]
+                badge = (
+                    f"{_NOVELTY_LABEL['novel']} {n.scope}"
+                    if n.verdict == "novel"
+                    else f"{_NOVELTY_LABEL[n.verdict]} ({n.scope})"
+                )
+            else:
+                colour = "white"
+                badge = escape(f"Not verified: {n.why_unverified}")
         status = f"[{_STATUS_COLOUR[d.status]}]{d.status}[/]"
         console.print(
             f"\n{d.id}  [bold]{escape(d.title)}[/bold]  {status}  [{colour}]\\[{badge}][/]"

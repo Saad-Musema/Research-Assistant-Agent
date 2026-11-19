@@ -65,6 +65,8 @@ def _novelty_line(d: Direction, refs: _Refs) -> str:
     n = d.novelty
     if n is None:
         return "Novelty not checked"
+    if not n.verified:
+        return f"Not verified: {n.why_unverified}"
     if n.verdict == "novel":
         return f"No closer prior work found in {n.scope}"
     prior = next((p for p in d.prior_work if set(p.eids) & set(n.eids)), None)
@@ -109,7 +111,7 @@ def plan_to_markdown(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
                 out += ["", f"**{label}:**"] + [f"- {refs.text(x)}" for x in items]
         out += ["", f"**Evidence:** {refs.eids(d.eids)}", ""]
         out.append(f"**Novelty:** {_novelty_line(d, refs)}")
-        if d.novelty:
+        if d.novelty and d.novelty.verified:
             out.append(refs.text(d.novelty.reason))
         for p in d.prior_work:
             out.append(
@@ -147,7 +149,7 @@ def plan_to_html(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
                 parts.append(f"<p><strong>{e(label)}:</strong></p><ul>{lis}</ul>")
         parts.append(f"<p><strong>Evidence:</strong> {e(refs.eids(d.eids))}</p>")
         parts.append(f'<p class="nov">Novelty: {e(_novelty_line(d, refs))}</p>')
-        if d.novelty:
+        if d.novelty and d.novelty.verified:
             parts.append(md(d.novelty.reason))
         if d.prior_work:
             lis = "".join(

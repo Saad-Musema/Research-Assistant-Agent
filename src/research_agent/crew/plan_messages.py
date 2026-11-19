@@ -24,6 +24,11 @@ class Novelty(BaseModel):
     reason: str
     eids: list[str]
     scope: Scope
+    verified: bool = True
+
+    @property
+    def why_unverified(self) -> str:
+        return self.reason.removeprefix("not verified:").strip()
 
     _clean_eids = field_validator("eids")(clean_eids)
 

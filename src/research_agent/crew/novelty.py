@@ -69,6 +69,7 @@ class NoveltyCritic:
             reason=f"not verified: {why}",
             eids=[],
             scope=scope or self.scope,
+            verified=False,
         )
 
     def _check(self, direction: Direction, ctx: ToolContext) -> tuple[Novelty, list[PriorWork]]:
