@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import PlanView from "@/components/PlanView";
 import RunView from "@/components/RunView";
 import { getRun, replayGapMs } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
@@ -61,6 +62,29 @@ export default function RunDetailView({ runId }: { runId: string }) {
   }
 
   const { run } = data;
+  // A plan run keeps its plan on the final step.
+  const planStep = run.steps.find((s) => s.kind === "final" && "directions" in s.output);
+  if (planStep && planStep.kind === "final" && "directions" in planStep.output) {
+    return (
+      <PlanView
+        goal={run.question}
+        steps={run.steps}
+        plan={planStep.output}
+        live={false}
+        meta={
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+            <Link href="/runs" className="hover:text-foreground">
+              &larr; All runs
+            </Link>
+            <span aria-hidden>·</span>
+            <span>{fmtDate(run.created_at)}</span>
+            <span aria-hidden>·</span>
+            <span className="font-mono">{run.run_id}</span>
+          </div>
+        }
+      />
+    );
+  }
   const replaying = shown !== null;
   const liveSteps = stream.steps.length ? stream.steps : run.steps;
   const visible = running ? liveSteps : replaying ? run.steps.slice(0, shown) : run.steps;

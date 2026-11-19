@@ -1,6 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { ApiError, planGoal } from "@/lib/api";
 import { DocsProvider } from "@/lib/docs";
 import { fmtMs, fmtTokens } from "@/lib/format";
 import { deriveStages, groupTasks, runMetrics } from "@/lib/run-model";
@@ -10,6 +12,7 @@ import BriefPanel, { BriefSkeleton } from "./BriefPanel";
 import ExportMenu from "./ExportMenu";
 import StageTracker from "./StageTracker";
 import StatusBadge from "./StatusBadge";
+import Toast, { useToast } from "./Toast";
 import TraceDrawer from "./TraceDrawer";
 
 const WORKING_ON: Record<string, string> = {
@@ -20,6 +23,38 @@ const WORKING_ON: Record<string, string> = {
   check: "Checking every claim…",
   done: "Finishing up…",
 };
+
+function PlanFromBrief({ runId, question, onError }: { runId: string; question: string; onError: (m: string) => void }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true);
+    const goal = `Propose research directions that follow from: ${question}`;
+    try {
+      const { run_id } = await planGoal(goal, true, [runId]);
+      router.push(`/?stream=${encodeURIComponent(run_id)}&goal=${encodeURIComponent(goal)}`);
+    } catch (e) {
+      onError(
+        e instanceof ApiError && e.status === 409
+          ? "Another run is in progress. Try again when it finishes."
+          : e instanceof Error
+            ? e.message
+            : "Could not start the plan",
+      );
+      setBusy(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={go}
+      disabled={busy}
+      className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium transition-colors hover:bg-surface-2 disabled:opacity-40"
+    >
+      {busy ? "Starting…" : "Draft a research plan"}
+    </button>
+  );
+}
 
 export default function RunView({
   question,
@@ -45,6 +80,7 @@ export default function RunView({
   exportRunId?: string;
 }) {
   const [trace, setTrace] = useState(false);
+  const toast = useToast();
   const view = useMemo(() => groupTasks(steps), [steps]);
   const progress = useMemo(() => deriveStages(steps, live), [steps, live]);
   const m = useMemo(() => runMetrics(steps), [steps]);
@@ -74,6 +110,13 @@ export default function RunView({
           </div>
           <div className="flex items-center gap-2">
             {actions}
+            {exportRunId && brief && !live && (
+              <PlanFromBrief
+                runId={exportRunId}
+                question={question}
+                onError={toast.show}
+              />
+            )}
             {exportRunId && brief && !live && <ExportMenu runId={exportRunId} />}
             <button
               type="button"
@@ -112,6 +155,7 @@ export default function RunView({
         </div>
       </div>
       {trace && <TraceDrawer steps={steps} onClose={() => setTrace(false)} />}
+      <Toast message={toast.message} onDismiss={toast.dismiss} />
     </DocsProvider>
   );
 }
