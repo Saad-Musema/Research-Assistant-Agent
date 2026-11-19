@@ -23,6 +23,12 @@ from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
 from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 from research_agent.eval.dataset import load_dataset
+from research_agent.eval.novelty import (
+    NoveltyReport,
+    load_novelty_dataset,
+    run_novelty_eval,
+)
+from research_agent.eval.novelty import report_path as novelty_report_path
 from research_agent.eval.runner import EvalReport, report_path, run_eval
 from research_agent.export import render_export
 from research_agent.export.plan import plan_to_html, plan_to_markdown
@@ -203,6 +209,75 @@ def eval_(
         err.print(f"[red]{escape(str(e))}[/red]")
         raise typer.Exit(2) from e
     _render_eval(report)
+
+
+def _render_novelty_eval(report: NoveltyReport) -> None:
+    s = report.summary
+    caption = f"model={s['model']} · n_items={s['n_items']} · llm_calls={s['llm_calls']}"
+    table = Table("id", "expected", "got", "docs", "reason", title="Novelty eval", caption=caption)
+    for r in report.per_item:
+        colour = "green" if r.got == r.expected and not r.not_verified else "red"
+        table.add_row(
+            r.id,
+            r.expected,
+            f"[{colour}]{r.got}[/]",
+            ", ".join(r.prior_work),
+            escape(r.reason),
+        )
+    console.print(table)
+
+    def pct(v: float | None) -> str:
+        return "n/a" if v is None else f"{v:.2f}"
+
+    console.print(
+        f"verdict_accuracy: {pct(s['verdict_accuracy'])} · "
+        f"done_before_recall: {pct(s['done_before_recall'])} · "
+        f"false_novel_rate: {pct(s['false_novel_rate'])} · "
+        f"not_verified: {s['not_verified_count']}",
+        highlight=False,
+    )
+    console.print(f"Report: {novelty_report_path(report)}", highlight=False)
+
+
+@app.command("eval-novelty")
+def eval_novelty(
+    dataset: Annotated[Path, typer.Argument(help="YAML novelty dataset")],
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+    with_arxiv: Annotated[
+        bool, typer.Option("--with-arxiv", help="Allow arXiv access during the eval")
+    ] = False,
+) -> None:
+    """Check each idea of a dataset with the novelty critic and report accuracy."""
+    settings = get_settings()
+    try:
+        items = load_novelty_dataset(dataset)
+    except (OSError, ValueError) as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
+    docs, _ = library_counts(settings)
+    if docs == 0:
+        err.print(EMPTY_MSG, highlight=False)
+        raise typer.Exit(1)
+    try:
+        llm = make_llm(settings, replay)
+    except ValueError as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(2) from e
+    services = build_services(settings)
+    try:
+        report = run_novelty_eval(
+            items,
+            settings,
+            llm=llm,
+            services=services,
+            arxiv_enabled=with_arxiv,
+            replay=replay,
+            dataset=str(dataset),
+        )
+    except ReplayMiss as e:
+        err.print(REPLAY_MISS_MSG, highlight=False)
+        raise typer.Exit(3) from e
+    _render_novelty_eval(report)
 
 
 @app.command()
