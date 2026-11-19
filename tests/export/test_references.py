@@ -1,4 +1,4 @@
-from research_agent.export.methods import methods_summary
+from research_agent.export.methods import critique_verdicts, methods_summary
 from research_agent.export.references import build_references
 
 from .conftest import DOCS, KIRK, LOCAL, ev, make_brief, make_run
@@ -30,3 +30,9 @@ def test_methods_counts_from_run() -> None:
     assert (m.claims_total, m.claims_supported) == (2, 1)
     assert m.model == "m1"
     assert m.retrieval == {"rrf_k": 60, "retrieval_k": 8}
+
+
+def test_malformed_verdicts_are_skipped() -> None:
+    run = make_run()
+    run.steps[-1].output = {"verdicts": [{"claim": "ok", "supported": True, "reason": "r"}, {"x": 1}]}
+    assert [v.claim for v in critique_verdicts(run)] == ["ok"]

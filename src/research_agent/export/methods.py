@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError
+
 from research_agent.crew.messages import Brief, ClaimVerdict
 from research_agent.trace.recorder import Run
 
@@ -28,7 +30,13 @@ def critique_verdicts(run: Run) -> list[ClaimVerdict]:
     for step in reversed(run.steps):
         if step.kind == "critique" and isinstance(step.output, dict):
             raw = step.output.get("verdicts") or []
-            return [ClaimVerdict.model_validate(v) for v in raw]
+            out: list[ClaimVerdict] = []
+            for v in raw:
+                try:
+                    out.append(ClaimVerdict.model_validate(v))
+                except ValidationError:
+                    continue
+            return out
     return []
 
 
