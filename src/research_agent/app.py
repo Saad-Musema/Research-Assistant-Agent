@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,6 +7,8 @@ from research_agent.arxiv_client import ArxivAPIClient, ArxivClient
 from research_agent.config import Settings
 from research_agent.crew.evidence import EvidenceStore
 from research_agent.crew.messages import Brief
+from research_agent.crew.plan_crew import PlanCrew
+from research_agent.crew.plan_messages import ResearchPlan
 from research_agent.crew.supervisor import Crew
 from research_agent.crew.tools import ToolContext, ToolRegistry, default_registry
 from research_agent.ingest.ingestor import Ingestor, IngestReport
@@ -133,6 +135,41 @@ def load_run_bundle(settings: Settings, run_id: str) -> tuple[Run, Brief, dict[s
         finally:
             store.close()
     return run, brief, docs
+
+
+def make_plan(
+    settings: Settings,
+    goal: str,
+    *,
+    llm: LLM,
+    services: Services,
+    arxiv_enabled: bool = True,
+    source_run_ids: Sequence[str] = (),
+    on_step: Callable[[Step], None] | None = None,
+    run_id: str | None = None,
+) -> tuple[ResearchPlan, Path]:
+    briefs = [_load_source_brief(settings, rid) for rid in source_run_ids]
+    ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
+    config = {**settings.model_dump(mode="json", exclude={"api_key"}), "kind": "plan"}
+    recorder = RunRecorder(goal, config, run_id=run_id, on_step=on_step)
+    crew = PlanCrew(llm, services.registry, ctx, settings)
+    try:
+        plan = crew.run(goal, recorder, briefs)
+    except BaseException:
+        recorder.save(settings.runs_dir)  # keep the partial trace of a failed run
+        raise
+    recorder.save(settings.runs_dir)
+    if ctx.ingested:
+        services.retriever.save()
+    assert crew.plan_path is not None
+    return plan, crew.plan_path
+
+
+def _load_source_brief(settings: Settings, run_id: str) -> Brief:
+    path = settings.runs_dir / f"{run_id}.brief.json"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id) or not path.is_file():
+        raise ValueError(f"No run {run_id}")
+    return Brief.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 def fetch_arxiv_ids(settings: Settings, services: Services, ids: list[str]) -> IngestReport:

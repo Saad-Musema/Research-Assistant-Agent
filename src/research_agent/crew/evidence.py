@@ -44,6 +44,10 @@ class EvidenceStore:
             "arxiv",
         )
 
+    def add_evidence(self, ev: Evidence) -> Evidence:
+        """Re-add evidence from another run; it gets a fresh E-id."""
+        return self._insert(ev.chunk_id, ev.doc_id, ev.title, ev.page, ev.text, ev.source)
+
     def get(self, eid: str) -> Evidence | None:
         return self._items.get(eid)
 
