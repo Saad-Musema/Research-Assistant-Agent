@@ -54,7 +54,8 @@ export function noveltyView(
   if (!nv) return null;
   const { reason } = nv;
   const prior = d.prior_work;
-  if (/^not verified/i.test(reason)) {
+  const unverified = nv.verified === undefined ? /^not verified/i.test(reason) : !nv.verified;
+  if (unverified) {
     return { tone: "neutral", label: "Not verified", reason, prior };
   }
   if (nv.verdict === "novel") {
