@@ -7,7 +7,18 @@ from research_agent.types import DocMeta
 
 _STOP = {"a", "an", "the", "on", "of", "for", "with", "and", "to", "in"}
 _ESCAPE = str.maketrans(
-    {"{": "", "}": "", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_"}
+    {
+        "\\": r"\textbackslash{}",
+        "{": r"\{",
+        "}": r"\}",
+        "^": r"\^{}",
+        "~": r"\~{}",
+        "&": r"\&",
+        "%": r"\%",
+        "$": r"\$",
+        "#": r"\#",
+        "_": r"\_",
+    }
 )
 
 
@@ -38,29 +49,35 @@ def _keys(refs: list[Reference]) -> list[str]:
     seen: dict[str, int] = {}
     out: list[str] = []
     for b in bases:
-        if bases.count(b) == 1:
-            out.append(b)
-        else:
+        key = b
+        if bases.count(b) > 1:
             i = seen.get(b, 0)
             seen[b] = i + 1
-            out.append(f"{b}{chr(ord('a') + i)}")
+            key = f"{b}{chr(ord('a') + i)}"
+        while key in out or (key != b and key in bases):
+            key += "x"
+        out.append(key)
     return out
+
+
+def _name(author: str) -> str:
+    # " and " inside one name would otherwise split it into two authors.
+    return "{" + author + "}" if " and " in author else author
 
 
 def _entry(key: str, ref: Reference) -> str:
     fields: list[tuple[str, str]] = [("title", "{" + ref.title.translate(_ESCAPE) + "}")]
     if ref.authors:
-        fields.append(("author", " and ".join(a.translate(_ESCAPE) for a in ref.authors)))
+        names = [a.translate(_ESCAPE) for a in ref.authors]
+        fields.append(("author", " and ".join(_name(n) for n in names)))
     if ref.year is not None:
         fields.append(("year", str(ref.year)))
     if ref.arxiv_id:
-        kind = "article"
         fields += [("eprint", ref.arxiv_id), ("archivePrefix", "arXiv")]
     else:
-        kind = "misc"
         fields.append(("note", "local file"))
     body = ",\n".join(f"  {k} = {{{v}}}" for k, v in fields)
-    return f"@{kind}{{{key},\n{body}\n}}"
+    return f"@misc{{{key},\n{body}\n}}"
 
 
 def to_bibtex(brief: Brief, docs: dict[str, DocMeta]) -> str:

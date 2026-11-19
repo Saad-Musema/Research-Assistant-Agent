@@ -66,12 +66,12 @@ def render_markdown_safe(md: str) -> str:
 
 
 def to_html(brief: Brief, run: Run, docs: dict[str, DocMeta]) -> str:
-    refs, labels = build_references(brief, docs)
+    refs, _ = build_references(brief, docs)
     e = escape
     parts = [
         f"<h1>{e(brief.question)}</h1>",
         f'<p><span class="status {e(brief.status)}">{e(brief.status)}</span> {len(refs)} refs</p>',
-        render_markdown_safe(apply_labels(brief.answer_markdown, labels)),
+        render_markdown_safe(apply_labels(brief.answer_markdown, refs, brief.citations)),
     ]
     verdicts = critique_verdicts(run)
     if verdicts:

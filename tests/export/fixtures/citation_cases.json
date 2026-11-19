@@ -1,0 +1,115 @@
+{
+  "rule": "A citation run is one or more consecutive pure-E-id brackets separated only by whitespace; ids inside a bracket are separated by ',' or ';'. A run with any unknown id is left verbatim. Otherwise it becomes one bracket: papers ordered by reference number and joined with '; ', each as 'n' (no page), 'n, p.X' (one page) or 'n, pp.X, Y' (pages deduplicated and sorted). References are numbered by first appearance in resolvable runs; only cited papers are listed. doc_id 'arxiv:<id>[:abstract]' is normalised to '<id>'.",
+  "cases": [
+    {
+      "name": "single citation",
+      "answer": "A holds [E1].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 4, "text": "", "source": "library"}
+      ],
+      "expected_text": "A holds [1, p.4].",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [4]}]
+    },
+    {
+      "name": "grouped same paper multi page",
+      "answer": "X [E1, E2, E3].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 21, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "a:2", "doc_id": "a", "title": "Paper a", "page": 1, "text": "", "source": "library"},
+        {"eid": "E3", "chunk_id": "a:3", "doc_id": "a", "title": "Paper a", "page": 6, "text": "", "source": "library"}
+      ],
+      "expected_text": "X [1, pp.1, 6, 21].",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [1, 6, 21]}]
+    },
+    {
+      "name": "consecutive brackets merge",
+      "answer": "X [E1] [E2]. Y [E1][E2] and more [E2]  [E1] done.",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 5, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "a:2", "doc_id": "a", "title": "Paper a", "page": 2, "text": "", "source": "library"}
+      ],
+      "expected_text": "X [1, pp.2, 5]. Y [1, pp.2, 5] and more [1, pp.2, 5] done.",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [2, 5]}]
+    },
+    {
+      "name": "two papers in one group",
+      "answer": "Z [E2, E1; E3].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "b:1", "doc_id": "b", "title": "Paper b", "page": 4, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "a:2", "doc_id": "a", "title": "Paper a", "page": 3, "text": "", "source": "library"},
+        {"eid": "E3", "chunk_id": "a:3", "doc_id": "a", "title": "Paper a", "page": 9, "text": "", "source": "library"}
+      ],
+      "expected_text": "Z [1, pp.3, 9; 2, p.4].",
+      "expected_references": [
+        {"n": 1, "doc_id": "a", "pages": [3, 9]},
+        {"n": 2, "doc_id": "b", "pages": [4]}
+      ]
+    },
+    {
+      "name": "repeated page",
+      "answer": "R [E1, E2, E1].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 4, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "a:2", "doc_id": "a", "title": "Paper a", "page": 4, "text": "", "source": "library"}
+      ],
+      "expected_text": "R [1, p.4].",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [4]}]
+    },
+    {
+      "name": "unknown eid leaves the run verbatim",
+      "answer": "A [E9, E1]. B [E1]. C [E1] [E8].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 4, "text": "", "source": "library"}
+      ],
+      "expected_text": "A [E9, E1]. B [1, p.4]. C [E1] [E8].",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [4]}]
+    },
+    {
+      "name": "arxiv abstract and library chunk of the same paper",
+      "answer": "A [E1]. B [E2]. C [E1, E2].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "arxiv:2401.00001:abstract", "doc_id": "arxiv:2401.00001", "title": "Paper x", "page": null, "text": "", "source": "arxiv"},
+        {"eid": "E2", "chunk_id": "2401.00001:7", "doc_id": "2401.00001", "title": "Paper x", "page": 7, "text": "", "source": "library"}
+      ],
+      "expected_text": "A [1]. B [1, p.7]. C [1, p.7].",
+      "expected_references": [{"n": 1, "doc_id": "2401.00001", "pages": [7]}]
+    },
+    {
+      "name": "no page evidence",
+      "answer": "N [E1]. M [E1, E2].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": null, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "b:1", "doc_id": "b", "title": "Paper b", "page": 3, "text": "", "source": "library"}
+      ],
+      "expected_text": "N [1]. M [1; 2, p.3].",
+      "expected_references": [
+        {"n": 1, "doc_id": "a", "pages": []},
+        {"n": 2, "doc_id": "b", "pages": [3]}
+      ]
+    },
+    {
+      "name": "numbered by first appearance and uncited evidence omitted",
+      "answer": "First [E2]. Then [E1]. Again [E2, E1].",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 1, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "b:1", "doc_id": "b", "title": "Paper b", "page": 2, "text": "", "source": "library"},
+        {"eid": "E3", "chunk_id": "c:1", "doc_id": "c", "title": "Paper c", "page": 3, "text": "", "source": "library"}
+      ],
+      "expected_text": "First [1, p.2]. Then [2, p.1]. Again [1, p.2; 2, p.1].",
+      "expected_references": [
+        {"n": 1, "doc_id": "b", "pages": [2]},
+        {"n": 2, "doc_id": "a", "pages": [1]}
+      ]
+    },
+    {
+      "name": "separators whitespace and non-pure brackets",
+      "answer": "P [ E1 ;E2 ]. Q [see E1] [E1; p. 3] E1.",
+      "evidence": [
+        {"eid": "E1", "chunk_id": "a:1", "doc_id": "a", "title": "Paper a", "page": 4, "text": "", "source": "library"},
+        {"eid": "E2", "chunk_id": "a:2", "doc_id": "a", "title": "Paper a", "page": 2, "text": "", "source": "library"}
+      ],
+      "expected_text": "P [1, pp.2, 4]. Q [see E1] [E1; p. 3] E1.",
+      "expected_references": [{"n": 1, "doc_id": "a", "pages": [2, 4]}]
+    }
+  ]
+}

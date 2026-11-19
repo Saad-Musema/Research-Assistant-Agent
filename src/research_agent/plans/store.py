@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import secrets
@@ -7,7 +8,8 @@ from pathlib import Path
 
 from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 
-_LOCK = threading.Lock()
+log = logging.getLogger(__name__)
+_LOCK = threading.RLock()
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -26,13 +28,14 @@ class PlanStore:
         path = self._path(plan.plan_id)
         if path is None:
             raise ValueError(f"invalid plan id {plan.plan_id!r}")
-        self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-        try:
-            tmp.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        with _LOCK:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+            try:
+                tmp.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
         return path
 
     def get(self, plan_id: str) -> ResearchPlan | None:
@@ -44,10 +47,12 @@ class PlanStore:
     def list(self) -> list[ResearchPlan]:
         if not self.dir.is_dir():
             return []
-        plans = [
-            ResearchPlan.model_validate_json(p.read_text(encoding="utf-8"))
-            for p in self.dir.glob("*.json")
-        ]
+        plans: list[ResearchPlan] = []
+        for p in self.dir.glob("*.json"):
+            try:
+                plans.append(ResearchPlan.model_validate_json(p.read_text(encoding="utf-8")))
+            except (ValueError, OSError):
+                log.warning("skipping unreadable plan file %s", p.name)
         return sorted(plans, key=lambda p: p.created_at, reverse=True)
 
     def update_direction(
