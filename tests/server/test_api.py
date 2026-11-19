@@ -564,3 +564,34 @@ def test_api_plan_export(tmp_settings: Settings, services: Services, tmp_path: P
     assert html.status_code == 200 and "<!doctype html>" in html.text
     assert client.get(f"/api/plans/{plan_id}/export?format=bib").status_code == 422
     assert client.get("/api/plans/nope/export").status_code == 404
+
+
+def test_api_patch_note_semantics(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+    client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
+    _events(client, run_id)
+    url = f"/api/plans/{plan_id}/directions/d1"
+
+    def note() -> object:
+        return client.get(f"/api/plans/{plan_id}").json()["directions"][0]["note"]
+
+    client.patch(url, json={"status": "draft", "note": "needs a GPU budget"})
+    client.patch(url, json={"status": "approved"})
+    assert note() == "needs a GPU budget"
+    client.patch(url, json={"status": "approved", "note": None})
+    assert note() is None
+
+
+def test_api_finished_plan_run_reflects_later_patch(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
+    _events(client, run_id)
+    url = f"/api/plans/{plan_id}/directions/d1"
+    client.patch(url, json={"status": "approved", "note": "go"})
+    fresh = TestClient(create_app(tmp_settings, services=services))
+    plan = next(d for n, d in _events(fresh, run_id) if n == "plan")
+    assert plan["directions"][0]["status"] == "approved"
+    assert plan["directions"][0]["note"] == "go"
+    steps = fresh.get(f"/api/runs/{run_id}").json()["run"]["steps"]
+    final = next(s for s in steps if s["kind"] == "final")
+    assert final["output"]["directions"][0]["status"] == "approved"

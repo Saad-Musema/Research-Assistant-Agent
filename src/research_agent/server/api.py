@@ -32,7 +32,7 @@ from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import IngestReport, skip_reason
 from research_agent.llm.base import LLM, ReplayMiss
 from research_agent.llm.factory import make_llm
-from research_agent.plans.store import PlanStore, new_plan_id
+from research_agent.plans.store import UNSET, PlanStore, new_plan_id
 from research_agent.server.runs import RunHub
 from research_agent.server.schemas import (
     ArxivRequest,
@@ -231,7 +231,7 @@ def create_app(
                 run_id=run_id,
                 plan_id=plan_id,
             )
-            hub.push(run_id, "plan", plan.model_dump(mode="json"))
+            hub.push(run_id, "plan", stored_plan_output(plan.model_dump(mode="json")))
         except ReplayMiss:
             hub.push(run_id, "error", {"message": REPLAY_MISS_MSG})
         except Exception as e:  # noqa: BLE001
@@ -300,8 +300,9 @@ def create_app(
     def patch_direction(plan_id: str, direction_id: str, body: DirectionPatch) -> ResearchPlan:
         get_plan(plan_id)
         assert plans is not None
+        note = body.note if "note" in body.model_fields_set else UNSET
         try:
-            return plans.update_direction(plan_id, direction_id, body.status, body.note)
+            return plans.update_direction(plan_id, direction_id, body.status, note)
         except KeyError as e:
             raise HTTPException(404, "direction not found") from e
 
@@ -316,6 +317,12 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{plan_id}.{format}"'},
         )
 
+    def stored_plan_output(output: Any) -> Any:
+        """The saved plan (it may have been edited since the run) or, if gone, the trace copy."""
+        plan_id = output.get("plan_id") if isinstance(output, dict) else None
+        stored = plans.get(plan_id) if plans and isinstance(plan_id, str) else None
+        return stored.model_dump(mode="json") if stored else output
+
     async def from_hub(run_id: str) -> AsyncIterator[dict[str, str]]:
         async for name, data in hub.subscribe(run_id):
             yield {"event": name, "data": json.dumps(data)}
@@ -329,7 +336,7 @@ def create_app(
             yield {"event": "brief", "data": json.dumps(brief)}
         final = next((s for s in reversed(run.steps) if s.kind == "final"), None)
         if run.config.get("kind") == "plan" and final is not None:
-            yield {"event": "plan", "data": json.dumps(final.output)}
+            yield {"event": "plan", "data": json.dumps(stored_plan_output(final.output))}
         yield {"event": "done", "data": "{}"}
 
     @app.get("/api/runs/{run_id}/events")
@@ -379,10 +386,12 @@ def create_app(
         if not path.exists():
             raise HTTPException(404, "run not found")
         brief = read_brief(run_id)
-        return RunDetail(
-            run=Run.model_validate_json(path.read_text(encoding="utf-8")),
-            brief=None if brief is None else Brief.model_validate(brief),
-        )
+        run = Run.model_validate_json(path.read_text(encoding="utf-8"))
+        if run.config.get("kind") == "plan":
+            for step in run.steps:
+                if step.kind == "final":
+                    step.output = stored_plan_output(step.output)
+        return RunDetail(run=run, brief=None if brief is None else Brief.model_validate(brief))
 
     @app.get("/api/runs/{run_id}/export")
     def export_run(run_id: str, format: ExportFormat = "md") -> Response:
