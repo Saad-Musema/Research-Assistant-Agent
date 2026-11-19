@@ -326,3 +326,22 @@ def test_cli_render_plan_unverified_novelty_says_not_verified(
     out = runner.invoke(cli.app, ["plan-show", path.stem]).output
     assert "Not verified: BudgetExceeded" in out
     assert "Incremental" not in out
+
+
+def test_cli_plan_set_keeps_note_and_clear_note_removes_it(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_plan_via_cli(env, tmp_path, monkeypatch)
+    path = next((env.runs_dir / "plans").glob("*.json"))
+    pid = path.stem
+
+    def note() -> object:
+        return json.loads(path.read_text())["directions"][0]["note"]
+
+    runner.invoke(cli.app, ["plan-set", pid, "d1", "rejected", "--note", "why"])
+    assert runner.invoke(cli.app, ["plan-set", pid, "d1", "approved"]).exit_code == 0
+    assert note() == "why"
+    both = ["plan-set", pid, "d1", "approved", "--note", "x", "--clear-note"]
+    assert runner.invoke(cli.app, both).exit_code == 1
+    assert runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--clear-note"]).exit_code == 0
+    assert note() is None

@@ -10,6 +10,12 @@ from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 
 log = logging.getLogger(__name__)
 _LOCK = threading.RLock()
+
+class Unset:
+    """Marks a note argument that was not provided, so the stored note is kept."""
+
+
+UNSET = Unset()
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -56,7 +62,8 @@ class PlanStore:
         return sorted(plans, key=lambda p: p.created_at, reverse=True)
 
     def update_direction(
-        self, plan_id: str, direction_id: str, status: DirectionStatus, note: str | None
+        self, plan_id: str, direction_id: str, status: DirectionStatus,
+        note: str | None | Unset = UNSET,
     ) -> ResearchPlan:
         with _LOCK:
             plan = self.get(plan_id)
@@ -66,7 +73,8 @@ class PlanStore:
             if target is None:
                 raise KeyError(direction_id)
             target.status = status
-            target.note = note
+            if not isinstance(note, Unset):
+                target.note = note
             plan.updated_at = datetime.now().isoformat(timespec="seconds")
             self.save(plan)
             return plan

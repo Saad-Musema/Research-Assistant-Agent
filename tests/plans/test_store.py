@@ -137,3 +137,13 @@ def test_list_skips_corrupt_files(tmp_path: Path) -> None:
     store.save(_plan("good"))
     (tmp_path / "junk.json").write_text("{not json")
     assert [p.plan_id for p in store.list()] == ["good"]
+
+
+def test_update_direction_keeps_note_unless_given(tmp_path: Path) -> None:
+    store = PlanStore(tmp_path)
+    store.save(_plan("p"))
+    store.update_direction("p", "d2", "draft", "keep me")
+    out = store.update_direction("p", "d2", "approved")
+    assert {d.id: d for d in out.directions}["d2"].note == "keep me"
+    out = store.update_direction("p", "d2", "approved", None)
+    assert {d.id: d for d in out.directions}["d2"].note is None
