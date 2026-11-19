@@ -47,12 +47,20 @@ def _cell(s: str) -> str:
 
 def to_markdown(brief: Brief, run: Run, docs: dict[str, DocMeta]) -> str:
     refs, _ = build_references(brief, docs)
-    out = [f"# {_line(brief.question)}", "", f"**Status:** {brief.status} · {len(refs)} references", ""]
+    out = [
+        f"# {_line(brief.question)}",
+        "",
+        f"**Status:** {brief.status} · {len(refs)} references",
+        "",
+    ]
     out += [apply_labels(brief.answer_markdown, refs, brief.citations).strip(), ""]
     verdicts = critique_verdicts(run)
     if verdicts:
         out += ["## Claims check", ""]
-        out += [f"- {'✓' if v.supported else '✗'} {_line(v.claim)} — {_line(v.reason)}" for v in verdicts]
+        out += [
+            f"- {'✓' if v.supported else '✗'} {_line(v.claim)} — {_line(v.reason)}"
+            for v in verdicts
+        ]
         out.append("")
     if refs:
         out += ["## References", ""]

@@ -118,7 +118,9 @@ def test_save_waits_for_in_flight_update(tmp_path: Path, monkeypatch: pytest.Mon
     updater = threading.Thread(target=store.update_direction, args=("p", "d1", "approved", None))
     updater.start()
     assert read_done.wait(2)
-    saver = threading.Thread(target=store.save, args=(_plan("p").model_copy(update={"goal": "v2"}),))
+    saver = threading.Thread(
+        target=store.save, args=(_plan("p").model_copy(update={"goal": "v2"}),)
+    )
     saver.start()
     saver.join(0.2)
     release.set()

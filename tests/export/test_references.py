@@ -34,5 +34,7 @@ def test_methods_counts_from_run() -> None:
 
 def test_malformed_verdicts_are_skipped() -> None:
     run = make_run()
-    run.steps[-1].output = {"verdicts": [{"claim": "ok", "supported": True, "reason": "r"}, {"x": 1}]}
+    run.steps[-1].output = {
+        "verdicts": [{"claim": "ok", "supported": True, "reason": "r"}, {"x": 1}]
+    }
     assert [v.claim for v in critique_verdicts(run)] == ["ok"]
