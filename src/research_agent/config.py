@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     cache_dir: Path | None = None
     papers_dir: Path | None = None
     runs_dir: Path = Path("runs")
+    plans_dir: Path | None = None
 
     provider: Literal["openai_compat", "anthropic", "fake"] = "openai_compat"
     model: str | None = None
@@ -35,6 +36,8 @@ class Settings(BaseSettings):
     max_llm_calls: int = 40
     agent_max_steps: int = 6
     scout_ingest_budget: int = 3
+    plan_max_directions: int = 3
+    plan_max_llm_calls: int = 16
 
     @model_validator(mode="after")
     def _derive_paths(self) -> "Settings":
@@ -46,6 +49,8 @@ class Settings(BaseSettings):
             self.cache_dir = self.data_dir / "cache" / "llm"
         if self.papers_dir is None:
             self.papers_dir = self.data_dir / "papers"
+        if self.plans_dir is None:
+            self.plans_dir = self.runs_dir / "plans"
         return self
 
 
