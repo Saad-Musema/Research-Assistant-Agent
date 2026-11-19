@@ -1305,6 +1305,11 @@
               "library+arxiv"
             ],
             "title": "Scope"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "default": true
           }
         },
         "type": "object",
