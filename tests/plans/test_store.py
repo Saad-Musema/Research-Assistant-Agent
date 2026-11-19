@@ -100,3 +100,38 @@ def test_concurrent_updates_do_not_corrupt(tmp_path: Path) -> None:
     data = json.loads((tmp_path / "p.json").read_text())
     assert [d["status"] for d in data["directions"]] == ["approved"] * 8
     assert [d["note"] for d in data["directions"]] == [f"n{i}" for i in range(1, 9)]
+
+
+def test_save_waits_for_in_flight_update(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = PlanStore(tmp_path)
+    store.save(_plan("p"))
+    read_done, release = threading.Event(), threading.Event()
+    real_get = store.get
+
+    def slow_get(plan_id: str) -> ResearchPlan | None:
+        plan = real_get(plan_id)
+        read_done.set()
+        release.wait(2)
+        return plan
+
+    monkeypatch.setattr(store, "get", slow_get)
+    updater = threading.Thread(target=store.update_direction, args=("p", "d1", "approved", None))
+    updater.start()
+    assert read_done.wait(2)
+    saver = threading.Thread(target=store.save, args=(_plan("p").model_copy(update={"goal": "v2"}),))
+    saver.start()
+    saver.join(0.2)
+    release.set()
+    updater.join()
+    saver.join()
+    monkeypatch.undo()
+    # The newer save lands after the update instead of being clobbered by its stale write.
+    final = store.get("p")
+    assert final is not None and final.goal == "v2"
+
+
+def test_list_skips_corrupt_files(tmp_path: Path) -> None:
+    store = PlanStore(tmp_path)
+    store.save(_plan("good"))
+    (tmp_path / "junk.json").write_text("{not json")
+    assert [p.plan_id for p in store.list()] == ["good"]
