@@ -224,3 +224,40 @@ def test_make_plan_from_run_saves_plan_and_trace(tmp_settings: Settings) -> None
     )
     assert path.is_file() and plan.source_run_ids == ["run-src"] and plan.run_id == "plan-run"
     assert (tmp_settings.runs_dir / "plan-run.json").is_file()
+
+
+class _GreedyGatherLLM:
+    """Planner asks three sub-questions; agents never stop searching on their own."""
+
+    model = "fake"
+
+    def __init__(self) -> None:
+        self.calls: list[list[Any]] = []
+
+    def chat(self, messages: list[Any], tools: Any = None, **_: Any) -> LLMResponse:
+        from research_agent.crew import prompts
+
+        self.calls.append(list(messages))
+        system = messages[0].content
+        if system == prompts.PLANNER_PROMPT:
+            subs = [{"id": f"q{i}", "text": GOAL, "route": "library"} for i in range(1, 4)]
+            return fake_text(json.dumps({"sub_questions": subs, "needs_comparison": False}))
+        if system == prompts.STRATEGIST_PROMPT:
+            return proposals(3)
+        if system == prompts.NOVELTY_QUERY_PROMPT:
+            return queries()
+        if system == prompts.NOVELTY_JUDGE_PROMPT:
+            return judge()
+        return fake_tool("search_library", query="hopfield")
+
+
+def test_greedy_gather_cannot_starve_propose_and_novelty(
+    tool_ctx: ToolContext, tmp_settings: Settings
+) -> None:
+    llm = _GreedyGatherLLM()
+    rec = RunRecorder(GOAL, {})
+    crew = PlanCrew(llm, default_registry(), tool_ctx, tmp_settings)  # type: ignore[arg-type]
+    plan = crew.run(GOAL, rec, [])
+    assert len(plan.directions) == 3
+    assert all(d.novelty is not None for d in plan.directions)
+    assert len(llm.calls) <= tmp_settings.plan_max_llm_calls

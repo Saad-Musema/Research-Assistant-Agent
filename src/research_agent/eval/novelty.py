@@ -10,11 +10,11 @@ from research_agent.config import Settings
 from research_agent.crew.base import Budget
 from research_agent.crew.novelty import NoveltyCritic
 from research_agent.crew.plan_messages import Direction, Verdict
+from research_agent.export.references import paper_key
 from research_agent.llm.base import LLM
 from research_agent.trace.recorder import RunRecorder
 
-CALLS_PER_ITEM = 4
-NOT_VERIFIED = "not verified"
+CALLS_PER_ITEM = 3
 
 
 class NoveltyItem(BaseModel):
@@ -120,8 +120,10 @@ def run_novelty_eval(
                 got=novelty.verdict,
                 reason=novelty.reason,
                 prior_work=doc_ids,
-                doc_recalled=bool(set(doc_ids) & set(item.expected_doc_ids)),
-                not_verified=novelty.reason.startswith(NOT_VERIFIED),
+                doc_recalled=bool(
+                    {paper_key(d) for d in doc_ids} & {paper_key(d) for d in item.expected_doc_ids}
+                ),
+                not_verified=not novelty.verified,
                 llm_calls=budget.llm_calls,
             )
         )

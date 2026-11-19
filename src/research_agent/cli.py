@@ -35,7 +35,7 @@ from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import skip_reason
 from research_agent.llm.base import ReplayMiss
 from research_agent.llm.factory import make_llm
-from research_agent.plans.store import PlanStore
+from research_agent.plans.store import UNSET, PlanStore, Unset
 from research_agent.trace.html import render_run_html
 from research_agent.trace.recorder import RunRecorder
 
@@ -327,7 +327,7 @@ def export(
 
 _NOVELTY_BADGE = {"novel": "green", "incremental": "yellow", "done_before": "red"}
 _NOVELTY_LABEL = {
-    "novel": "No closer prior work",
+    "novel": "No closer prior work found in",
     "incremental": "Incremental",
     "done_before": "Done before",
 }
@@ -357,8 +357,16 @@ def _render_plan(plan: ResearchPlan, path: Path | None = None) -> None:
         badge = "not checked"
         colour = "white"
         if n is not None:
-            colour = _NOVELTY_BADGE[n.verdict]
-            badge = f"{_NOVELTY_LABEL[n.verdict]} ({n.scope})"
+            if n.verified:
+                colour = _NOVELTY_BADGE[n.verdict]
+                badge = (
+                    f"{_NOVELTY_LABEL['novel']} {n.scope}"
+                    if n.verdict == "novel"
+                    else f"{_NOVELTY_LABEL[n.verdict]} ({n.scope})"
+                )
+            else:
+                colour = "white"
+                badge = escape(f"Not verified: {n.why_unverified}")
         status = f"[{_STATUS_COLOUR[d.status]}]{d.status}[/]"
         console.print(
             f"\n{d.id}  [bold]{escape(d.title)}[/bold]  {status}  [{colour}]\\[{badge}][/]"
@@ -444,11 +452,16 @@ def plan_set(
     direction_id: str,
     status: _Decision,
     note: Annotated[str | None, typer.Option("--note", help="Why")] = None,
+    clear_note: Annotated[bool, typer.Option("--clear-note", help="Remove the note")] = False,
 ) -> None:
-    """Approve or reject one direction of a plan."""
+    """Approve or reject one direction of a plan; the note is kept unless changed."""
+    if note is not None and clear_note:
+        err.print("[red]Use either --note or --clear-note[/red]")
+        raise typer.Exit(1)
     chosen: DirectionStatus = status.value
+    new_note: str | None | Unset = None if clear_note else UNSET if note is None else note
     try:
-        _plan_store().update_direction(plan_id, direction_id, chosen, note)
+        _plan_store().update_direction(plan_id, direction_id, chosen, new_note)
     except KeyError as e:
         err.print(f"[red]No plan or direction: {escape(plan_id)} {escape(direction_id)}[/red]")
         raise typer.Exit(1) from e

@@ -65,6 +65,8 @@ def _novelty_line(d: Direction, refs: _Refs) -> str:
     n = d.novelty
     if n is None:
         return "Novelty not checked"
+    if not n.verified:
+        return f"Not verified: {n.why_unverified}"
     if n.verdict == "novel":
         return f"No closer prior work found in {n.scope}"
     prior = next((p for p in d.prior_work if set(p.eids) & set(n.eids)), None)
@@ -86,6 +88,10 @@ def _fields(d: Direction) -> list[tuple[str, str]]:
     ]
 
 
+def _line(s: str) -> str:
+    return " ".join(s.split())
+
+
 def _heading(plan: ResearchPlan) -> str:
     approved = sum(1 for d in plan.directions if d.status == "approved")
     rejected = sum(1 for d in plan.directions if d.status == "rejected")
@@ -97,11 +103,11 @@ def _heading(plan: ResearchPlan) -> str:
 
 def plan_to_markdown(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
     refs = _build_refs(plan, docs)
-    out = [f"# Research plan: {plan.goal}", "", f"**{_heading(plan)}**", ""]
+    out = [f"# Research plan: {_line(plan.goal)}", "", f"**{_heading(plan)}**", ""]
     if plan.degraded_reason:
-        out += [f"> Degraded: {plan.degraded_reason}", ""]
+        out += [f"> Degraded: {_line(plan.degraded_reason)}", ""]
     for i, d in enumerate(plan.directions, 1):
-        out += [f"## {i}. {d.title} ({d.status})", "", refs.text(d.summary), ""]
+        out += [f"## {i}. {_line(d.title)} ({d.status})", "", refs.text(d.summary), ""]
         out += [f"**{label}:** {refs.text(text)}" for label, text in _fields(d)]
         for label, attr in _LISTS:
             items = getattr(d, attr)
@@ -109,14 +115,14 @@ def plan_to_markdown(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
                 out += ["", f"**{label}:**"] + [f"- {refs.text(x)}" for x in items]
         out += ["", f"**Evidence:** {refs.eids(d.eids)}", ""]
         out.append(f"**Novelty:** {_novelty_line(d, refs)}")
-        if d.novelty:
+        if d.novelty and d.novelty.verified:
             out.append(refs.text(d.novelty.reason))
         for p in d.prior_work:
             out.append(
                 f"- {p.title} {refs.number(p.doc_id, p.eids)}: {refs.text(p.how_it_differs)}"
             )
         if d.note:
-            out += ["", f"**Note:** {d.note}"]
+            out += ["", f"**Note:** {_line(d.note)}"]
         out.append("")
     if refs.refs:
         out += ["## References", ""] + [f"{r.n}. {reference_line(r)}" for r in refs.refs] + [""]
@@ -147,7 +153,7 @@ def plan_to_html(plan: ResearchPlan, docs: dict[str, DocMeta]) -> str:
                 parts.append(f"<p><strong>{e(label)}:</strong></p><ul>{lis}</ul>")
         parts.append(f"<p><strong>Evidence:</strong> {e(refs.eids(d.eids))}</p>")
         parts.append(f'<p class="nov">Novelty: {e(_novelty_line(d, refs))}</p>')
-        if d.novelty:
+        if d.novelty and d.novelty.verified:
             parts.append(md(d.novelty.reason))
         if d.prior_work:
             lis = "".join(

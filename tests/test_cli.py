@@ -257,7 +257,7 @@ def test_cli_plan_from_run_prints_directions(
     env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = _make_plan_via_cli(env, tmp_path, monkeypatch)
-    assert "t0" in out and "Incremental" in out
+    assert "t0" in out and "Not verified" in out
     files = list((env.runs_dir / "plans").glob("*.json"))
     assert len(files) == 1 and files[0].stem in out
     listing = runner.invoke(cli.app, ["plans"])
@@ -307,3 +307,43 @@ def test_cli_export_plan(env: Settings, tmp_path: Path, monkeypatch: pytest.Monk
     res = runner.invoke(cli.app, ["export-plan", pid, "--format", "html", "--out", str(out)])
     assert res.exit_code == 0 and "<!doctype html>" in out.read_text(encoding="utf-8")
     assert runner.invoke(cli.app, ["export-plan", "nope"]).exit_code == 1
+
+
+def test_cli_render_plan_unverified_novelty_says_not_verified(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_plan_via_cli(env, tmp_path, monkeypatch)
+    path = next((env.runs_dir / "plans").glob("*.json"))
+    data = json.loads(path.read_text())
+    data["directions"][0]["novelty"] = {
+        "verdict": "incremental",
+        "reason": "not verified: BudgetExceeded",
+        "eids": [],
+        "scope": "library",
+        "verified": False,
+    }
+    path.write_text(json.dumps(data))
+    out = runner.invoke(cli.app, ["plan-show", path.stem]).output
+    assert "Not verified: BudgetExceeded" in out
+    assert "Incremental" not in out
+
+
+def test_cli_plan_set_keeps_note_and_clear_note_removes_it(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_plan_via_cli(env, tmp_path, monkeypatch)
+    path = next((env.runs_dir / "plans").glob("*.json"))
+    pid = path.stem
+
+    def note() -> object:
+        return json.loads(path.read_text())["directions"][0]["note"]
+
+    runner.invoke(cli.app, ["plan-set", pid, "d1", "rejected", "--note", "why"])
+    assert runner.invoke(cli.app, ["plan-set", pid, "d1", "approved"]).exit_code == 0
+    assert note() == "why"
+    both = ["plan-set", pid, "d1", "approved", "--note", "x", "--clear-note"]
+    assert runner.invoke(cli.app, both).exit_code == 1
+    assert (
+        runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--clear-note"]).exit_code == 0
+    )
+    assert note() is None

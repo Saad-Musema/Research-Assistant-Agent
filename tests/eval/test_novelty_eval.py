@@ -102,6 +102,18 @@ def test_not_verified_is_incorrect_and_counted(tmp_settings: Settings, services:
     assert report.summary["verdict_accuracy"] == 0.0
 
 
+def test_doc_recall_matches_arxiv_prefixed_ids(tmp_settings: Settings, services: Services) -> None:
+    doc_id = services.store.list_docs()[0].doc_id
+    items = [
+        NoveltyItem(
+            id="a", idea=IDEA, expected_verdict="done_before", expected_doc_ids=[f"arxiv:{doc_id}"]
+        )
+    ]
+    llm = FakeLLM([_queries(), _judge("done_before")])
+    report = run_novelty_eval(items, tmp_settings, llm=llm, services=services)
+    assert report.per_item[0].doc_recalled
+
+
 def test_load_novelty_dataset_validates(tmp_path: Path) -> None:
     p = tmp_path / "d.yaml"
     p.write_text(
