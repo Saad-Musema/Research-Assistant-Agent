@@ -70,7 +70,7 @@ class Crew:
         self.ctx.evidence = EvidenceStore()
         self.ctx.ingested = []
         self.ctx.ingest_budget = self.settings.scout_ingest_budget
-        run = self._start(question, recorder)
+        run = self.start(question, recorder)
         if not self._nothing_to_search():
             self._research(run)
         draft = self._write(run, [])
@@ -78,9 +78,9 @@ class Crew:
         draft, critique = self._correct(run, draft, critique)
         return self._finish(run, draft, critique)
 
-    def _start(self, question: str, recorder: RunRecorder) -> _Run:
+    def start(self, question: str, recorder: RunRecorder, budget: Budget | None = None) -> _Run:
         s = self.settings
-        budget = Budget(max_llm_calls=s.max_llm_calls, max_tool_steps=s.max_tool_steps)
+        budget = budget or Budget(max_llm_calls=s.max_llm_calls, max_tool_steps=s.max_tool_steps)
         args = (self.llm, self.registry, recorder, budget)
         return _Run(
             question=question,
@@ -94,12 +94,17 @@ class Crew:
         )
 
     def _research(self, run: _Run) -> None:
-        plan = self._plan(run)
         try:
-            self._gather(run, plan)
+            plan = self.gather_evidence(run)
             self._compare(run, plan)
         except BudgetExceeded:
             pass  # write from whatever evidence exists
+
+    def gather_evidence(self, run: _Run) -> Plan:
+        """Plan sub-questions for `run.question`, then collect evidence into `ctx.evidence`."""
+        plan = self._plan(run)
+        self._gather(run, plan)
+        return plan
 
     def _nothing_to_search(self) -> bool:
         return self.ctx.store.count_chunks() == 0 and not self.ctx.arxiv_enabled
