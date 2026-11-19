@@ -71,6 +71,7 @@ export default function RunDetailView({ runId }: { runId: string }) {
       steps={visible}
       brief={running ? stream.brief : replaying ? null : data.brief}
       live={replaying || running}
+      exportRunId={run.run_id}
       elapsedMs={running ? stream.elapsedMs : undefined}
       error={running ? stream.error : null}
       meta={

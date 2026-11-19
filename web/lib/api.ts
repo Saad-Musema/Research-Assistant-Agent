@@ -78,6 +78,12 @@ export async function getRun(runId: string): Promise<RunDetail> {
   return request<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`);
 }
 
+export type ExportFormat = "md" | "bib" | "json" | "html";
+
+export function exportUrl(runId: string, format: ExportFormat): string {
+  return `${API_URL}/api/runs/${encodeURIComponent(runId)}/export?format=${format}`;
+}
+
 export async function ask(
   question: string,
   arxivEnabled: boolean,
