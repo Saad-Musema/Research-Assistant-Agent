@@ -162,6 +162,7 @@ export async function setDirectionStatus(
   status: DirectionStatus,
   note?: string,
 ): Promise<ResearchPlan> {
+  // `note` is sent only when the user changed it; null clears it.
   if (USE_FIXTURES) {
     await sleep(200);
     const p = await fixturePlanState();
@@ -176,7 +177,7 @@ export async function setDirectionStatus(
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(note === undefined ? { status } : { status, note }),
+      body: JSON.stringify(note === undefined ? { status } : { status, note: note || null }),
     },
   );
 }
