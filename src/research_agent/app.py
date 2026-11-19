@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +14,10 @@ from research_agent.ingest.store import ChunkStore
 from research_agent.llm.base import LLM, ToolCall
 from research_agent.retrieval.embedders import Embedder, SentenceTransformerEmbedder
 from research_agent.retrieval.retriever import HybridRetriever
-from research_agent.trace.recorder import RunRecorder, Step
-from research_agent.types import Evidence
+from research_agent.trace.recorder import Run, RunRecorder, Step
+from research_agent.types import DocMeta, Evidence
+
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 @dataclass
@@ -110,6 +113,26 @@ def ask(
     if ctx.ingested:
         services.retriever.save()
     return brief, trace_path
+
+
+def load_run_bundle(settings: Settings, run_id: str) -> tuple[Run, Brief, dict[str, DocMeta]]:
+    """A saved run, its brief and the library metadata; FileNotFoundError for an unknown run."""
+    if not _RUN_ID_RE.match(run_id):
+        raise FileNotFoundError(run_id)
+    run_file = settings.runs_dir / f"{run_id}.json"
+    brief_file = settings.runs_dir / f"{run_id}.brief.json"
+    if not run_file.is_file() or not brief_file.is_file():
+        raise FileNotFoundError(run_id)
+    run = RunRecorder.load(run_file)
+    brief = Brief.model_validate_json(brief_file.read_text(encoding="utf-8"))
+    docs: dict[str, DocMeta] = {}
+    if settings.db_path is not None and settings.db_path.exists():
+        store = ChunkStore(settings.db_path)
+        try:
+            docs = {d.doc_id: d for d in store.list_docs()}
+        finally:
+            store.close()
+    return run, brief, docs
 
 
 def fetch_arxiv_ids(settings: Settings, services: Services, ids: list[str]) -> IngestReport:

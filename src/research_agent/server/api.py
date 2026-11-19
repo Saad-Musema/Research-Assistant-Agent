@@ -10,11 +10,20 @@ from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from sse_starlette.sse import EventSourceResponse
 
-from research_agent.app import Services, ask, build_services, fetch_arxiv_ids, library_counts
+from research_agent.app import (
+    Services,
+    ask,
+    build_services,
+    fetch_arxiv_ids,
+    library_counts,
+    load_run_bundle,
+)
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
+from research_agent.export import MEDIA_TYPES, ExportFormat, render_export
 from research_agent.ingest.ingestor import IngestReport, skip_reason
 from research_agent.llm.base import LLM, ReplayMiss
 from research_agent.llm.factory import make_llm
@@ -252,6 +261,18 @@ def create_app(
         return RunDetail(
             run=Run.model_validate_json(path.read_text(encoding="utf-8")),
             brief=None if brief is None else Brief.model_validate(brief),
+        )
+
+    @app.get("/api/runs/{run_id}/export")
+    def export_run(run_id: str, format: ExportFormat = "md") -> Response:
+        try:
+            run, brief, docs = load_run_bundle(settings, run_id)
+        except FileNotFoundError as e:
+            raise HTTPException(404, "run not found") from e
+        return Response(
+            render_export(format, brief, run, docs),
+            media_type=MEDIA_TYPES[format],
+            headers={"Content-Disposition": f'attachment; filename="{run_id}.{format}"'},
         )
 
     @app.get("/api/library", response_model=LibraryResponse)

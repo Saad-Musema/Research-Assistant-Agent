@@ -1,5 +1,6 @@
 import sys
 import webbrowser
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -14,11 +15,13 @@ from research_agent.app import (
     build_services,
     fetch_arxiv_ids,
     library_counts,
+    load_run_bundle,
 )
 from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
 from research_agent.eval.dataset import load_dataset
 from research_agent.eval.runner import EvalReport, report_path, run_eval
+from research_agent.export import render_export
 from research_agent.ingest.ingestor import skip_reason
 from research_agent.llm.base import ReplayMiss
 from research_agent.llm.factory import make_llm
@@ -213,6 +216,33 @@ def trace(
     console.print(str(out), highlight=False)
     if open_:
         webbrowser.open(out.resolve().as_uri())
+
+
+class _Format(StrEnum):
+    md = "md"
+    bib = "bib"
+    json = "json"
+    html = "html"
+
+
+@app.command()
+def export(
+    run_id: str,
+    format_: Annotated[_Format, typer.Option("--format", help="Output format")] = _Format.md,
+    out: Annotated[Path | None, typer.Option("--out", help="Write to a file")] = None,
+) -> None:
+    """Export a saved run as Markdown, BibTeX, JSON or a self-contained HTML page."""
+    try:
+        run, brief, docs = load_run_bundle(get_settings(), run_id)
+    except FileNotFoundError as e:
+        err.print(f"[red]No run {escape(run_id)}[/red]")
+        raise typer.Exit(1) from e
+    text = render_export(format_.value, brief, run, docs)
+    if out is None:
+        sys.stdout.write(text)
+        return
+    out.write_text(text, encoding="utf-8")
+    console.print(str(out), highlight=False)
 
 
 def _dir_stats(path: Path | None) -> tuple[int, int]:
