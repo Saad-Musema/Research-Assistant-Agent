@@ -3,7 +3,10 @@ import type {
   EvalReport,
   Health,
   IngestReport,
+  DirectionStatus,
   LibraryDoc,
+  PlanSummary,
+  ResearchPlan,
   RunDetail,
   RunSummary,
   Step,
@@ -57,7 +60,15 @@ const fx = {
   details: async () => (await import("../fixtures/runs")).details,
   library: async () => (await import("../fixtures/library")).default,
   eval: async () => (await import("../fixtures/eval-latest")).default,
+  plan: async () => await import("../fixtures/plan"),
 };
+
+// Fixture plans live in memory so approve/reject works in demo mode.
+let fixturePlan: ResearchPlan | null = null;
+async function fixturePlanState(): Promise<ResearchPlan> {
+  fixturePlan ??= structuredClone((await fx.plan()).plan) as ResearchPlan;
+  return fixturePlan;
+}
 
 export async function getHealth(): Promise<Health> {
   if (USE_FIXTURES) return fx.health();
@@ -99,6 +110,93 @@ export async function ask(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, arxiv_enabled: arxivEnabled }),
   });
+}
+
+export async function planGoal(
+  goal: string,
+  arxivEnabled: boolean,
+  sourceRunIds: string[] = [],
+): Promise<{ run_id: string; plan_id: string }> {
+  if (USE_FIXTURES) {
+    await sleep(150);
+    const { planRun } = await fx.plan();
+    return { run_id: planRun.run_id, plan_id: planRun.plan_id };
+  }
+  return request<{ run_id: string; plan_id: string }>("/api/plans", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ goal, arxiv_enabled: arxivEnabled, source_run_ids: sourceRunIds }),
+  });
+}
+
+export async function listPlans(): Promise<PlanSummary[]> {
+  if (USE_FIXTURES) {
+    const p = await fixturePlanState();
+    return [
+      {
+        plan_id: p.plan_id,
+        goal: p.goal,
+        created_at: p.created_at,
+        n_directions: p.directions.length,
+        approved: p.directions.filter((d) => d.status === "approved").length,
+        rejected: p.directions.filter((d) => d.status === "rejected").length,
+      },
+    ];
+  }
+  return request<PlanSummary[]>("/api/plans");
+}
+
+export async function getPlan(planId: string): Promise<ResearchPlan> {
+  if (USE_FIXTURES) {
+    const p = await fixturePlanState();
+    if (p.plan_id !== planId) throw new ApiError(404, "plan not found");
+    return structuredClone(p);
+  }
+  return request<ResearchPlan>(`/api/plans/${encodeURIComponent(planId)}`);
+}
+
+export async function setDirectionStatus(
+  planId: string,
+  directionId: string,
+  status: DirectionStatus,
+  note?: string,
+): Promise<ResearchPlan> {
+  if (USE_FIXTURES) {
+    await sleep(200);
+    const p = await fixturePlanState();
+    const d = p.directions.find((x) => x.id === directionId);
+    if (!d) throw new ApiError(404, "direction not found");
+    d.status = status;
+    if (note !== undefined) d.note = note || null;
+    return structuredClone(p);
+  }
+  return request<ResearchPlan>(
+    `/api/plans/${encodeURIComponent(planId)}/directions/${encodeURIComponent(directionId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(note === undefined ? { status } : { status, note }),
+    },
+  );
+}
+
+/** Recorded steps of the run that produced a plan; empty when they are not available. */
+export async function getPlanSteps(plan: ResearchPlan): Promise<Step[]> {
+  if (USE_FIXTURES) {
+    const { planRun } = await fx.plan();
+    return plan.run_id === planRun.run_id ? planRun.steps : [];
+  }
+  try {
+    return (await getRun(plan.run_id)).run.steps;
+  } catch {
+    return [];
+  }
+}
+
+export type PlanExportFormat = "md" | "html";
+
+export function planExportUrl(planId: string, format: PlanExportFormat): string {
+  return `${API_URL}/api/plans/${encodeURIComponent(planId)}/export?format=${format}`;
 }
 
 export async function getLibrary(): Promise<{ docs: LibraryDoc[] }> {
@@ -173,6 +271,10 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
     const brief = parse(e as MessageEvent) as Brief | null;
     if (brief) h.onBrief?.(brief);
   });
+  es.addEventListener("plan", (e) => {
+    const plan = parse(e as MessageEvent) as ResearchPlan | null;
+    if (plan) h.onPlan?.(plan);
+  });
   es.addEventListener("done", () => {
     finish();
     h.onDone?.();
@@ -208,23 +310,32 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
 function mockStream(runId: string, h: StreamHandlers): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  fx.details().then((all) => {
-    if (stopped) return;
-    const found = all.find((d) => d.run.run_id === runId) ?? all[0];
-    const { run, brief } = found;
+  const play = (steps: Step[], finish: () => void) => {
     let i = 0;
     const tick = () => {
       if (stopped) return;
-      if (i < run.steps.length) {
-        const s = run.steps[i++];
+      if (i < steps.length) {
+        const s = steps[i++];
         h.onStep?.(s);
-        timer = setTimeout(tick, replayGapMs(s, run.steps[i]));
+        timer = setTimeout(tick, replayGapMs(s, steps[i]));
         return;
       }
-      if (brief) h.onBrief?.(brief);
+      finish();
       h.onDone?.();
     };
     timer = setTimeout(tick, 400);
+  };
+  fx.plan().then(async ({ planRun }) => {
+    if (stopped) return;
+    if (runId === planRun.run_id) {
+      const plan = await fixturePlanState();
+      play(planRun.steps, () => h.onPlan?.(structuredClone(plan)));
+      return;
+    }
+    const all = await fx.details();
+    if (stopped) return;
+    const { run, brief } = all.find((d) => d.run.run_id === runId) ?? all[0];
+    play(run.steps, () => brief && h.onBrief?.(brief));
   });
   return () => {
     stopped = true;

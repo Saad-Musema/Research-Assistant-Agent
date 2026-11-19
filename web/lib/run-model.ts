@@ -4,10 +4,19 @@ import type {
   Brief,
   Critique,
   Plan,
+  ResearchPlan,
   Step,
 } from "./types";
 
-export type StageId = "plan" | "gather" | "compare" | "write" | "check" | "done";
+export type StageId =
+  | "plan"
+  | "gather"
+  | "compare"
+  | "write"
+  | "check"
+  | "done"
+  | "propose"
+  | "novelty";
 export type StageState = "pending" | "active" | "done" | "skipped";
 
 export interface Stage {
@@ -26,6 +35,8 @@ const STAGE_LABEL: Record<StageId, string> = {
   write: "Write",
   check: "Check",
   done: "Done",
+  propose: "Propose",
+  novelty: "Novelty",
 };
 
 function stageOf(s: Step): StageId {
@@ -57,6 +68,39 @@ function stageOf(s: Step): StageId {
     default:
       return "gather";
   }
+}
+
+const PLAN_STAGE_ORDER: StageId[] = ["gather", "propose", "novelty", "done"];
+
+function planStageOf(s: Step): StageId {
+  if (s.kind === "final") return "done";
+  if (s.agent === "strategist") return "propose";
+  if (s.agent === "novelty") return "novelty";
+  return "gather";
+}
+
+/** Stepper for plan runs: Gather, Propose, Novelty, Done. */
+export function derivePlanStages(steps: Step[], live: boolean): RunProgress {
+  const seen = new Set<StageId>();
+  let last: StageId | null = null;
+  for (const s of steps) {
+    if (s.kind === "error") continue;
+    last = planStageOf(s);
+    seen.add(last);
+  }
+  const finished = seen.has("done");
+  const current = finished ? null : live ? last : null;
+  const lastRank = last ? PLAN_STAGE_ORDER.indexOf(last) : -1;
+  const stages: Stage[] = PLAN_STAGE_ORDER.map((id, rank) => {
+    let state: StageState = "pending";
+    if (seen.has(id) || (finished && id !== "done")) state = "done";
+    // A plan with no evidence goes straight to proposing nothing.
+    if (!seen.has(id) && rank < lastRank) state = "skipped";
+    if (current === id) state = "active";
+    if (finished && id === "done") state = "done";
+    return { id, label: STAGE_LABEL[id], state, round: 1 };
+  });
+  return { stages, current, rounds: 1 };
 }
 
 export interface RunProgress {
@@ -104,7 +148,15 @@ export function deriveStages(steps: Step[], live: boolean): RunProgress {
 }
 
 export type TaskStatus = "running" | "done" | "stopped" | "error";
-export type AgentKey = "planner" | "librarian" | "scout" | "analyst" | "writer" | "critic";
+export type AgentKey =
+  | "planner"
+  | "librarian"
+  | "scout"
+  | "analyst"
+  | "writer"
+  | "critic"
+  | "strategist"
+  | "novelty";
 
 export interface TaskView {
   key: string;
@@ -128,7 +180,9 @@ export interface TaskView {
 }
 
 const asAgent = (a: string): AgentKey =>
-  (["librarian", "scout", "analyst", "writer", "critic"].includes(a) ? a : "planner") as AgentKey;
+  (["librarian", "scout", "analyst", "writer", "critic", "strategist", "novelty"].includes(a)
+    ? a
+    : "planner") as AgentKey;
 
 function toolQuery(args: Record<string, unknown>): string {
   for (const k of ["query", "q"]) if (typeof args[k] === "string") return args[k] as string;
@@ -157,6 +211,7 @@ function build(
   closer: Step | null,
   round: number,
   fallbackAgent: AgentKey,
+  finished = false,
 ): TaskView {
   const work = steps.filter((s) => s.kind === "llm" || s.kind === "tool");
   const handoff = closer && closer.kind === "handoff" ? closer : null;
@@ -195,7 +250,7 @@ function build(
       error = r.error;
     } else if (/^stopped/i.test(r.summary)) status = "stopped";
     else status = "done";
-  } else if (planStep) status = "done";
+  } else if (planStep || finished) status = "done";
   if (errStep && errStep.kind === "error") {
     status = "error";
     error = errStep.output.error;
@@ -204,7 +259,9 @@ function build(
   const all = closer ? [...steps, closer] : steps;
   // Before the handoff arrives, the sub-question is the first line of the first user prompt.
   let liveInstruction = "";
-  if (!handoff && (agent === "librarian" || agent === "scout")) {
+  const reuse = work.find((s) => s.kind === "tool" && s.input.name === "reuse_evidence");
+  if (reuse) liveInstruction = "Reuse the evidence cited by the source brief";
+  else if (!handoff && (agent === "librarian" || agent === "scout")) {
     const first = work.find((s) => s.kind === "llm");
     if (first && first.kind === "llm") {
       const u = first.input.find((m) => m.role === "user");
@@ -219,7 +276,11 @@ function build(
       ? handoff.input.instruction.replace(/\s*Gather evidence; cite E-ids\.?\s*$/, "")
       : planStep
         ? "Break the question into sub-questions and route each one"
-        : liveInstruction,
+        : agent === "strategist"
+          ? "Propose falsifiable research directions from the evidence"
+          : agent === "novelty"
+            ? "Check each direction against the closest prior work"
+            : liveInstruction,
     summary: handoff ? humanSummary(handoff.output.summary) : null,
     task: handoff ? handoff.input : null,
     result: handoff ? handoff.output : null,
@@ -240,6 +301,8 @@ export interface RunView {
   tasks: TaskView[];
   critique: Critique | null;
   brief: Brief | null;
+  /** Set on plan runs, whose final step carries the plan. */
+  plan: ResearchPlan | null;
   hasError: string | null;
 }
 
@@ -250,6 +313,7 @@ export function groupTasks(steps: Step[]): RunView {
   let buf: Step[] = [];
   let critique: Critique | null = null;
   let brief: Brief | null = null;
+  let plan: ResearchPlan | null = null;
   let hasError: string | null = null;
   let round = 1;
   let wroteOrChecked = false;
@@ -260,7 +324,11 @@ export function groupTasks(steps: Step[]): RunView {
       continue;
     }
     if (s.kind === "final") {
-      brief = s.output;
+      if ("directions" in s.output) {
+        plan = s.output;
+        if (buf.length) tasks.push(build(`seg-${buf[0].idx}`, buf, null, round, "planner", true));
+        buf = [];
+      } else brief = s.output;
       continue;
     }
     if (s.kind === "plan") {
@@ -280,10 +348,28 @@ export function groupTasks(steps: Step[]): RunView {
       continue;
     }
     if (s.kind === "error") hasError = s.output.error;
+    // Plan runs have no handoffs: a change of agent closes the previous task.
+    if (buf.length && s.agent !== buf[0].agent && (s.agent === "strategist" || s.agent === "novelty")) {
+      tasks.push(build(`seg-${buf[0].idx}`, buf, null, round, "planner", true));
+      buf = [];
+    }
     buf.push(s);
   }
   if (buf.length) tasks.push(build(`live-${buf[0].idx}`, buf, null, round, "planner"));
-  return { tasks, critique, brief, hasError };
+  if (plan) summarizePlanTasks(tasks, plan);
+  return { tasks, critique, brief, plan, hasError };
+}
+
+function summarizePlanTasks(tasks: TaskView[], plan: ResearchPlan) {
+  const n = plan.directions.length;
+  const noun = (k: number) => `${k} direction${k === 1 ? "" : "s"}`;
+  for (const t of tasks) {
+    if (t.agent === "strategist") t.summary = `Proposed ${noun(n)}`;
+    if (t.agent === "novelty") {
+      const done = plan.directions.filter((d) => d.novelty?.verdict === "done_before").length;
+      t.summary = `Checked ${noun(plan.directions.filter((d) => d.novelty).length)} against prior work, ${done} already done before`;
+    }
+  }
 }
 
 export interface RunMetrics {

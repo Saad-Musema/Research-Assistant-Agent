@@ -7,6 +7,8 @@ const fixture = {
   chunks: 1486,
   replay: false,
   active_run_id: null,
+  active_kind: null,
+  active_plan_id: null,
 } satisfies Health;
 
 export default fixture;

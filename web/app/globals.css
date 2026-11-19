@@ -23,6 +23,8 @@
   --analyst: #9333ea;
   --writer: #e11d48;
   --critic: #ea580c;
+  --strategist: #ca8a04;
+  --novelty: #65a30d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -49,6 +51,8 @@
     --analyst: #c084fc;
     --writer: #fb7185;
     --critic: #fb923c;
+    --strategist: #facc15;
+    --novelty: #a3e635;
   }
 }
 
@@ -73,6 +77,8 @@
   --color-analyst: var(--analyst);
   --color-writer: var(--writer);
   --color-critic: var(--critic);
+  --color-strategist: var(--strategist);
+  --color-novelty: var(--novelty);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }

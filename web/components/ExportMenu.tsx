@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { USE_FIXTURES, exportUrl, type ExportFormat } from "@/lib/api";
+import { USE_FIXTURES, exportUrl, planExportUrl, type ExportFormat } from "@/lib/api";
 
 const ITEMS: { label: string; hint: string; format: ExportFormat }[] = [
   { label: "Markdown", hint: ".md", format: "md" },
@@ -9,10 +9,16 @@ const ITEMS: { label: string; hint: string; format: ExportFormat }[] = [
   { label: "HTML snapshot", hint: ".html", format: "html" },
 ];
 
+const PLAN_ITEMS = ITEMS.filter((it) => it.format !== "bib");
+
 const ITEM =
   "flex w-full items-center justify-between gap-6 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:bg-surface-2";
 
-export default function ExportMenu({ runId }: { runId: string }) {
+/** Exports a saved run, or a saved plan when `planId` is given. */
+export default function ExportMenu({ runId, planId }: { runId?: string; planId?: string }) {
+  const items = planId ? PLAN_ITEMS : ITEMS;
+  const href = (format: ExportFormat) =>
+    planId ? planExportUrl(planId, format as "md" | "html") : exportUrl(runId ?? "", format);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -52,10 +58,10 @@ export default function ExportMenu({ runId }: { runId: string }) {
         <div
           id={menuId}
           role="menu"
-          aria-label="Export this run"
+          aria-label={planId ? "Export this plan" : "Export this run"}
           className="step-in absolute right-0 z-30 mt-1.5 w-52 rounded-xl border border-line bg-surface p-1 shadow-lg"
         >
-          {ITEMS.map((it) =>
+          {items.map((it) =>
             USE_FIXTURES ? (
               <button
                 key={it.format}
@@ -72,7 +78,7 @@ export default function ExportMenu({ runId }: { runId: string }) {
               <a
                 key={it.format}
                 role="menuitem"
-                href={exportUrl(runId, it.format)}
+                href={href(it.format)}
                 download
                 onClick={() => setOpen(false)}
                 className={ITEM}
@@ -83,17 +89,32 @@ export default function ExportMenu({ runId }: { runId: string }) {
             ),
           )}
           <div role="separator" className="my-1 border-t border-line" />
-          <a
-            role="menuitem"
-            href={`/runs/${encodeURIComponent(runId)}/print`}
-            target="_blank"
-            rel="noopener"
-            onClick={() => setOpen(false)}
-            className={ITEM}
-          >
-            PDF
-            <span className="text-xs text-muted">print ↗</span>
-          </a>
+          {planId ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                setTimeout(() => window.print(), 50);
+              }}
+              className={ITEM}
+            >
+              PDF
+              <span className="text-xs text-muted">print</span>
+            </button>
+          ) : (
+            <a
+              role="menuitem"
+              href={`/runs/${encodeURIComponent(runId ?? "")}/print`}
+              target="_blank"
+              rel="noopener"
+              onClick={() => setOpen(false)}
+              className={ITEM}
+            >
+              PDF
+              <span className="text-xs text-muted">print ↗</span>
+            </a>
+          )}
         </div>
       )}
     </div>

@@ -137,7 +137,13 @@ export function describeStep(s: Step): StepLabel {
       };
     }
     case "final":
-      return { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
+      return "directions" in s.output
+        ? {
+            title: "Final",
+            detail: `${s.output.directions.length} research directions`,
+            tags: [],
+          }
+        : { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
     case "error":
       return {
         title: "Error",

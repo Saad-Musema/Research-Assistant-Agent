@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import PlanView from "@/components/PlanView";
 import RunView from "@/components/RunView";
 import Toast, { useToast } from "@/components/Toast";
-import { ApiError, ask, getHealth } from "@/lib/api";
+import { ApiError, ask, getHealth, planGoal } from "@/lib/api";
 import { AGENT_STYLE, AgentDot, CREW } from "@/lib/agents";
 import { useRunStream } from "@/lib/hooks";
 
@@ -14,6 +15,43 @@ const SUGGESTED = [
   { id: "crag-actions", text: "What actions can the retrieval evaluator in Corrective RAG trigger?" },
   { id: "neg-mamba", text: "How does the Mamba selective state space model make its parameters input-dependent?" },
 ];
+
+const PLAN_SUGGESTED = [
+  "Propose research directions that use predictive coding to reduce catastrophic forgetting in continual learning",
+  "Find testable ways to make continual learning less dependent on known task boundaries",
+  "What follow-up experiments would show whether Hopfield-style associative memory can replace replay buffers?",
+];
+
+type Mode = "ask" | "plan";
+
+function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (m: Mode) => void }) {
+  const items: { id: Mode; label: string }[] = [
+    { id: "ask", label: "Brief" },
+    { id: "plan", label: "Research plan" },
+  ];
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Output"
+      className="mx-auto mt-6 inline-flex rounded-xl border border-line bg-surface p-1"
+    >
+      {items.map((it) => (
+        <button
+          key={it.id}
+          type="button"
+          role="radio"
+          aria-checked={mode === it.id}
+          onClick={() => onChange(it.id)}
+          className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-colors ${
+            mode === it.id ? "bg-accent text-accent-fg" : "text-muted hover:text-foreground"
+          }`}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function Toggle({
   checked,
@@ -53,6 +91,8 @@ export default function AskPage() {
   const [question, setQuestion] = useState("");
   const [asked, setAsked] = useState("");
   const [arxiv, setArxiv] = useState(true);
+  const [mode, setMode] = useState<Mode>("ask");
+  const [runKind, setRunKind] = useState<Mode>("ask");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const stream = useRunStream();
@@ -65,10 +105,27 @@ export default function AskPage() {
   const { start } = stream;
   useEffect(() => {
     let cancelled = false;
+    // /?mode=plan preselects planning; /?stream=<run>&goal=<text> follows a plan that was just started.
+    const qs = new URLSearchParams(window.location.search);
+    const followId = qs.get("stream");
+    if (followId) {
+      const t = setTimeout(() => {
+        setMode("plan");
+        setRunKind("plan");
+        setAsked(qs.get("goal") ?? "");
+        start(followId);
+      }, 0);
+      return () => clearTimeout(t);
+    }
+    const t = qs.get("mode") === "plan" ? setTimeout(() => setMode("plan"), 0) : undefined;
     getHealth().then(
       (h) => {
         if (!cancelled && h.active_run_id) {
           setNotice("A run is in progress. Showing it live.");
+          if (h.active_kind === "plan") {
+            setMode("plan");
+            setRunKind("plan");
+          }
           start(h.active_run_id);
         }
       },
@@ -76,6 +133,7 @@ export default function AskPage() {
     );
     return () => {
       cancelled = true;
+      clearTimeout(t);
     };
   }, [start]);
 
@@ -87,15 +145,19 @@ export default function AskPage() {
     setAsked(q);
     setSubmitting(true);
     setNotice(null);
+    setRunKind(mode);
     try {
-      const { run_id } = await ask(q, arxiv);
+      const { run_id } = mode === "plan" ? await planGoal(q, arxiv) : await ask(q, arxiv);
       stream.start(run_id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setNotice("Another run is already in progress, so this question was not started. Showing the running one.");
         try {
           const h = await getHealth();
-          if (h.active_run_id) stream.start(h.active_run_id);
+          if (h.active_run_id) {
+            if (h.active_kind === "plan") setRunKind("plan");
+            stream.start(h.active_run_id);
+          }
         } catch {
           /* leave the notice as is */
         }
@@ -115,6 +177,31 @@ export default function AskPage() {
             {notice}
           </p>
         )}
+        {runKind === "plan" ? (
+          <PlanView
+            goal={asked || stream.plan?.goal || "Research plan"}
+            steps={stream.steps}
+            plan={stream.plan}
+            live={stream.phase === "live"}
+            elapsedMs={stream.phase === "live" ? stream.elapsedMs : undefined}
+            error={stream.error}
+            actions={
+              <button
+                type="button"
+                onClick={() => {
+                  stream.reset();
+                  setAsked("");
+                  setQuestion("");
+                  setNotice(null);
+                }}
+                disabled={stream.phase === "live"}
+                className="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                New plan
+              </button>
+            }
+          />
+        ) : (
         <RunView
           question={asked || stream.brief?.question || "Research run"}
           steps={stream.steps}
@@ -138,6 +225,7 @@ export default function AskPage() {
             </button>
           }
         />
+        )}
         <Toast message={toast.message} onDismiss={toast.dismiss} />
       </>
     );
@@ -147,11 +235,14 @@ export default function AskPage() {
     <div className="mx-auto max-w-3xl pt-2 md:pt-8">
       <div className="text-center">
         <h1 className="text-balance text-3xl font-semibold tracking-tight md:text-4xl">
-          What do you want to know?
+          {mode === "plan" ? "What should you research next?" : "What do you want to know?"}
         </h1>
         <p className="mx-auto mt-3 max-w-xl text-[15px] leading-relaxed text-muted">
-          Six agents plan, search your papers, write a cited brief, and a Critic checks every claim.
+          {mode === "plan"
+            ? "The crew proposes testable directions grounded in your papers, then checks each one against the closest prior work."
+            : "Six agents plan, search your papers, write a cited brief, and a Critic checks every claim."}
         </p>
+        <ModeSwitch mode={mode} onChange={setMode} />
       </div>
 
       <form
@@ -159,7 +250,7 @@ export default function AskPage() {
         className="mt-8 rounded-2xl border border-line bg-surface p-3 shadow-sm transition-shadow focus-within:border-accent/60 focus-within:shadow-md"
       >
         <label htmlFor="question" className="sr-only">
-          Research question
+          {mode === "plan" ? "Research goal" : "Research question"}
         </label>
         <textarea
           id="question"
@@ -173,7 +264,7 @@ export default function AskPage() {
           }}
           rows={3}
           autoFocus
-          placeholder="Ask a research question…"
+          placeholder={mode === "plan" ? "Describe a research goal…" : "Ask a research question…"}
           className="w-full resize-none rounded-xl bg-transparent px-3 py-2.5 text-[17px] leading-relaxed placeholder:text-muted focus:outline-none"
         />
         <div className="flex flex-wrap items-center gap-3 border-t border-line px-1 pt-3">
@@ -181,14 +272,18 @@ export default function AskPage() {
             checked={arxiv}
             onChange={setArxiv}
             label="Search arXiv"
-            hint="lets the Scout fetch papers not in your library"
+            hint={
+              mode === "plan"
+                ? "also checks novelty against arXiv"
+                : "lets the Scout fetch papers not in your library"
+            }
           />
           <button
             type="submit"
             disabled={live || !question.trim()}
             className="ml-auto inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-sm font-semibold text-accent-fg transition-opacity enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {live ? "Starting…" : "Ask the crew"}
+            {live ? "Starting…" : mode === "plan" ? "Draft the plan" : "Ask the crew"}
             <span aria-hidden>↵</span>
           </button>
         </div>
@@ -203,7 +298,7 @@ export default function AskPage() {
       <section aria-label="Suggested questions" className="mt-8">
         <h2 className="eyebrow mb-3 text-center">Try one of these</h2>
         <ul className="grid gap-2 sm:grid-cols-2">
-          {SUGGESTED.map((s) => (
+          {(mode === "plan" ? PLAN_SUGGESTED.map((text, i) => ({ id: `plan-${i}`, text })) : SUGGESTED).map((s) => (
             <li key={s.id}>
               <button
                 type="button"

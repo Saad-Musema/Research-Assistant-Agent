@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeRun } from "./api";
-import type { Brief, Step } from "./types";
+import type { Brief, ResearchPlan, Step } from "./types";
 
 export interface FetchState<T> {
   data: T | null;
@@ -42,6 +42,7 @@ export type StreamPhase = "idle" | "live" | "done" | "error";
 export interface RunStream {
   steps: Step[];
   brief: Brief | null;
+  plan: ResearchPlan | null;
   phase: StreamPhase;
   error: string | null;
   elapsedMs: number;
@@ -52,6 +53,7 @@ export interface RunStream {
 export function useRunStream(): RunStream {
   const [steps, setSteps] = useState<Step[]>([]);
   const [brief, setBrief] = useState<Brief | null>(null);
+  const [plan, setPlan] = useState<ResearchPlan | null>(null);
   const [phase, setPhase] = useState<StreamPhase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -71,6 +73,7 @@ export function useRunStream(): RunStream {
     unsub.current = null;
     setSteps([]);
     setBrief(null);
+    setPlan(null);
     setError(null);
     setElapsedMs(0);
     setPhase("idle");
@@ -80,6 +83,7 @@ export function useRunStream(): RunStream {
     unsub.current?.();
     setSteps([]);
     setBrief(null);
+    setPlan(null);
     setError(null);
     setElapsedMs(0);
     setPhase("live");
@@ -88,6 +92,7 @@ export function useRunStream(): RunStream {
       onStep: (s) =>
         setSteps((prev) => (prev.some((p) => p.idx === s.idx) ? prev : [...prev, s])),
       onBrief: setBrief,
+      onPlan: setPlan,
       onError: (m) => {
         setError(m);
         setPhase("error");
@@ -99,5 +104,5 @@ export function useRunStream(): RunStream {
     });
   }, []);
 
-  return { steps, brief, phase, error, elapsedMs, start, reset };
+  return { steps, brief, plan, phase, error, elapsedMs, start, reset };
 }

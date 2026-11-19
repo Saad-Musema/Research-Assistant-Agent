@@ -27,7 +27,7 @@ export default function StageTracker({ progress }: { progress: RunProgress }) {
   return (
     <nav aria-label="Run stages" className="rounded-2xl border border-line bg-surface px-4 py-4 md:px-6">
       <p className="sr-only" role="status" aria-live="polite">
-        {currentLabel ? `Stage: ${currentLabel}` : stages[5].state === "done" ? "Run complete" : ""}
+        {currentLabel ? `Stage: ${currentLabel}` : stages[stages.length - 1].state === "done" ? "Run complete" : ""}
       </p>
       <ol className="flex items-start">
         {stages.map((s, i) => (

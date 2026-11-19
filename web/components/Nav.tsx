@@ -8,6 +8,7 @@ import { useFetch } from "@/lib/hooks";
 const LINKS = [
   { href: "/", label: "Ask" },
   { href: "/runs", label: "Runs" },
+  { href: "/plans", label: "Plans" },
   { href: "/library", label: "Library" },
   { href: "/eval", label: "Eval" },
 ];
