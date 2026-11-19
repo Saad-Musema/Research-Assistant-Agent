@@ -89,32 +89,21 @@ export default function ExportMenu({ runId, planId }: { runId?: string; planId?:
             ),
           )}
           <div role="separator" className="my-1 border-t border-line" />
-          {planId ? (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                setTimeout(() => window.print(), 50);
-              }}
-              className={ITEM}
-            >
-              PDF
-              <span className="text-xs text-muted">print</span>
-            </button>
-          ) : (
-            <a
-              role="menuitem"
-              href={`/runs/${encodeURIComponent(runId ?? "")}/print`}
-              target="_blank"
-              rel="noopener"
-              onClick={() => setOpen(false)}
-              className={ITEM}
-            >
-              PDF
-              <span className="text-xs text-muted">print ↗</span>
-            </a>
-          )}
+          <a
+            role="menuitem"
+            href={
+              planId
+                ? `/plans/${encodeURIComponent(planId)}/print`
+                : `/runs/${encodeURIComponent(runId ?? "")}/print`
+            }
+            target="_blank"
+            rel="noopener"
+            onClick={() => setOpen(false)}
+            className={ITEM}
+          >
+            PDF
+            <span className="text-xs text-muted">print ↗</span>
+          </a>
         </div>
       )}
     </div>

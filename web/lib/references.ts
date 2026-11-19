@@ -64,19 +64,25 @@ export function buildReferences(
   }
   for (const r of refs.values()) r.pages.sort((a, b) => a - b);
 
-  const text = answer.replace(RUN, (raw) => {
+  const references = [...refs.values()];
+  return { references, text: applyLabels(answer, references, citations) };
+}
+
+/** Rewrites each citation run as one label; a run with an id outside `references` stays verbatim. */
+export function applyLabels(text: string, references: Reference[], citations: Evidence[]): string {
+  const number = new Map(references.flatMap((r) => r.eids.map((e) => [e, r.n] as const)));
+  const byEid = new Map(citations.map((c) => [c.eid, c]));
+  return text.replace(RUN, (raw) => {
     const eids = eidsOf(raw);
-    if (!resolvable(eids)) return raw;
+    if (eids.some((e) => !number.has(e) || !byEid.has(e))) return raw;
     const pagesByN = new Map<number, number[]>();
     for (const eid of eids) {
-      const ev = byEid.get(eid)!;
-      const n = refs.get(paperKey(ev.doc_id))!.n;
+      const n = number.get(eid)!;
       const found = pagesByN.get(n) ?? [];
-      if (ev.page != null && !found.includes(ev.page)) found.push(ev.page);
+      const page = byEid.get(eid)!.page;
+      if (page != null && !found.includes(page)) found.push(page);
       pagesByN.set(n, found.sort((a, b) => a - b));
     }
     return label(pagesByN) + raw.slice(raw.trimEnd().length);
   });
-
-  return { references: [...refs.values()], text };
 }
