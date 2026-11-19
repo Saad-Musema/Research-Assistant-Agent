@@ -70,10 +70,11 @@
   expected_doc_ids: []
   # grep over all 17 texts: "prompt tuning", "prefix tuning", "soft prompt" absent.
 
-- id: graphrag-community-summaries
+- id: federated-dp-training
   idea: >-
-    Build a knowledge graph over the document collection, detect communities in it, and answer
-    corpus-level questions from per-community summaries (GraphRAG).
+    Train the model across many clients with federated averaging, clipping each client update and
+    adding differentially private noise so no client's data can be recovered from the global model.
   expected_verdict: novel
   expected_doc_ids: []
-  # grep over all 17 texts: "knowledge graph", "GraphRAG", "community detection" absent.
+  # grep over all 17 texts: "federated", "differential privacy", "secure aggregation",
+  # "membership inference", "client drift" absent.
