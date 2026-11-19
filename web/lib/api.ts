@@ -7,6 +7,7 @@ import type {
   LibraryDoc,
   PlanSummary,
   ResearchPlan,
+  Run,
   RunDetail,
   RunSummary,
   Step,
@@ -190,6 +191,16 @@ export async function getPlanSteps(plan: ResearchPlan): Promise<Step[]> {
     return (await getRun(plan.run_id)).run.steps;
   } catch {
     return [];
+  }
+}
+
+/** The run that produced a plan (config and totals); null when it is not available. */
+export async function getPlanRun(plan: ResearchPlan): Promise<Run | null> {
+  if (USE_FIXTURES) return null;
+  try {
+    return (await getRun(plan.run_id)).run;
+  } catch {
+    return null;
   }
 }
 

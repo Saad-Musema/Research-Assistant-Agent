@@ -1,29 +1,18 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { getRun } from "@/lib/api";
-import { DocsProvider, useDocs } from "@/lib/docs";
+import { DocsProvider } from "@/lib/docs";
 import { fmtDate } from "@/lib/format";
 import { useFetch } from "@/lib/hooks";
-import { buildReferences } from "@/lib/references";
-import { arxivUrl, groupTasks } from "@/lib/run-model";
-import type { Brief, Critique } from "@/lib/types";
+import { methodsRows } from "@/lib/methods";
+import { buildReferences, paperKey } from "@/lib/references";
+import { groupTasks } from "@/lib/run-model";
+import type { Brief, Critique, Run } from "@/lib/types";
+import { MethodsTable, PrintBar, ReferenceList, Section, useAutoPrint } from "./PrintParts";
 import StatusBadge from "./StatusBadge";
-
-function Section({ title, aside, children }: { title: string; aside?: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-7">
-      <div className="mb-2.5 flex items-baseline justify-between gap-3 border-b border-line pb-1.5">
-        <h2 className="eyebrow">{title}</h2>
-        {aside && <span className="text-xs text-muted">{aside}</span>}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function Claims({ critique, unsupported }: { critique: Critique | null; unsupported: string[] }) {
   if (!critique) {
@@ -71,8 +60,7 @@ function Claims({ critique, unsupported }: { critique: Critique | null; unsuppor
   );
 }
 
-function Report({ brief, critique }: { brief: Brief; critique: Critique | null }) {
-  const docs = useDocs();
+function Report({ brief, critique, run }: { brief: Brief; critique: Critique | null; run: Run }) {
   const { references, text } = useMemo(
     () => buildReferences(brief.answer_markdown, brief.citations),
     [brief.answer_markdown, brief.citations],
@@ -95,45 +83,10 @@ function Report({ brief, critique }: { brief: Brief; critique: Critique | null }
 
       <Claims critique={critique} unsupported={brief.unsupported_claims} />
 
-      {references.length > 0 && (
-        <Section title="References" aside={`${references.length} paper${references.length === 1 ? "" : "s"}`}>
-          <ol className="space-y-2.5 text-sm">
-            {references.map((r) => {
-              const meta = docs.get(r.docId);
-              const link = arxivUrl(r.docId);
-              return (
-                <li key={r.docId} className="flex gap-3">
-                  <span className="w-7 shrink-0 text-right tabular-nums text-muted">[{r.n}]</span>
-                  <span className="min-w-0 leading-snug">
-                    <span className="font-medium">{r.title}</span>
-                    <span className="mt-0.5 block break-words text-xs text-muted">
-                      {meta && meta.authors.length > 0 && (
-                        <>
-                          {meta.authors.slice(0, 3).join(", ")}
-                          {meta.authors.length > 3 ? " et al." : ""}
-                          {" · "}
-                        </>
-                      )}
-                      {meta?.year && <>{meta.year} · </>}
-                      {r.source === "arxiv" ? "arXiv" : "Library"} ·{" "}
-                      <span className="font-mono">{link ?? r.docId}</span>
-                      {r.pages.length > 0 && (
-                        <>
-                          {" "}
-                          · cited on {r.pages.length === 1 ? "p." : "pp."} {r.pages.join(", ")}
-                        </>
-                      )}
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </Section>
-      )}
+      <ReferenceList references={references} />
 
       {brief.comparison.length > 0 && (
-        <Section title="Methods" aside={`${brief.comparison.length} papers`}>
+        <Section title="Comparison" aside={`${brief.comparison.length} papers`}>
           <table className="w-full table-fixed text-left text-[13px] leading-relaxed">
             <thead className="text-xs text-muted">
               <tr className="border-b border-line">
@@ -150,7 +103,7 @@ function Report({ brief, critique }: { brief: Brief; critique: Critique | null }
                   ...new Set(
                     row.eids
                       .map((e) => brief.citations.find((c) => c.eid === e)?.doc_id)
-                      .map((d) => (d ? byDoc.get(d) : undefined))
+                      .map((d) => (d ? byDoc.get(paperKey(d)) : undefined))
                       .filter((n): n is number => n != null),
                   ),
                 ].sort((a, b) => a - b);
@@ -180,25 +133,19 @@ function Report({ brief, critique }: { brief: Brief; critique: Critique | null }
           </ul>
         </Section>
       )}
+
+      <MethodsTable rows={methodsRows(run, critique)} />
     </>
   );
 }
 
 function Body({ runId }: { runId: string }) {
   const { data, error, loading } = useFetch(() => getRun(runId), runId);
-  const printed = useRef(false);
   const view = useMemo(() => (data ? groupTasks(data.run.steps) : null), [data]);
   const brief = data?.brief ?? view?.brief ?? null;
   const ready = !!data && !data.running && !!brief;
 
-  // Print once after the first full render; ?autoprint=0 skips it.
-  useEffect(() => {
-    if (!ready || printed.current) return;
-    printed.current = true;
-    if (new URLSearchParams(window.location.search).get("autoprint") === "0") return;
-    const id = setTimeout(() => window.print(), 400);
-    return () => clearTimeout(id);
-  }, [ready]);
+  useAutoPrint(ready);
 
   if (loading) return <p className="text-sm text-muted">Loading...</p>;
   if (error || !data) {
@@ -212,18 +159,7 @@ function Body({ runId }: { runId: string }) {
 
   return (
     <>
-      <div className="mb-5 flex items-center justify-between gap-3 print:hidden">
-        <Link href={`/runs/${encodeURIComponent(runId)}`} className="text-xs text-muted hover:text-foreground">
-          &larr; Back to run
-        </Link>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="rounded-lg bg-accent px-3.5 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90"
-        >
-          Print / Save as PDF
-        </button>
-      </div>
+      <PrintBar backHref={`/runs/${encodeURIComponent(runId)}`} backLabel="Back to run" />
 
       <header>
         <p className="mb-1.5 text-xs text-muted">
@@ -238,7 +174,7 @@ function Body({ runId }: { runId: string }) {
       </header>
 
       {brief ? (
-        <Report brief={brief} critique={view?.critique ?? null} />
+        <Report brief={brief} critique={view?.critique ?? null} run={data.run} />
       ) : (
         <p className="mt-6 text-sm text-muted">This run has no brief.</p>
       )}
