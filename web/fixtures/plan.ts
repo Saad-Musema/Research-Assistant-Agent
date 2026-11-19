@@ -110,6 +110,7 @@ export const plan = {
           "EWC already scales a quadratic anchor by a per-parameter importance estimate. Replacing the Fisher diagonal with an error-based importance changes the estimator, not the mechanism the direction relies on.",
         eids: ["E2"],
         scope: "library+arxiv",
+        verified: true,
       },
       prior_work: [
         {
@@ -148,20 +149,12 @@ export const plan = {
       eids: ["E1", "E4", "E6"],
       novelty: {
         verdict: "incremental",
-        reason:
-          "The survey covers error-driven plasticity control in sparse and predictive coding networks, but not gating per layer at inference time against a forgetting metric, so the contribution is a narrower variant.",
-        eids: ["E1"],
+        reason: "Not verified: the novelty check ran out of its call budget before it could compare this direction with the library.",
+        eids: [],
         scope: "library+arxiv",
+        verified: false,
       },
-      prior_work: [
-        {
-          doc_id: "2407.17305",
-          title: "Continual Learning with Hebbian Plasticity in Sparse and Predictive Coding Networks: A Survey and Perspective",
-          eids: ["E1"],
-          how_it_differs:
-            "Surveys Hebbian and predictive coding continual learners and the role of local plasticity. It does not evaluate a per-layer error gate against a forgetting metric.",
-        },
-      ],
+      prior_work: [],
       status: "draft",
       note: null,
     },
@@ -187,6 +180,7 @@ export const plan = {
           "The closest work uses reconstruction error to spawn clusters in an unsupervised setting. None of the retrieved papers uses a predictive coding network's free energy to schedule consolidation in the class-incremental scenario.",
         eids: ["E6"],
         scope: "library+arxiv",
+        verified: true,
       },
       prior_work: [
         {

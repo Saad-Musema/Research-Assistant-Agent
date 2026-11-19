@@ -321,6 +321,8 @@ export interface Novelty {
   reason: string;
   eids: string[];
   scope: NoveltyScope;
+  /** False when no check completed; absent in plans saved before the field existed. */
+  verified?: boolean;
 }
 
 export interface Direction {

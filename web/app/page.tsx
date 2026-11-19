@@ -122,10 +122,9 @@ export default function AskPage() {
       (h) => {
         if (!cancelled && h.active_run_id) {
           setNotice("A run is in progress. Showing it live.");
-          if (h.active_kind === "plan") {
-            setMode("plan");
-            setRunKind("plan");
-          }
+          const kind = h.active_kind === "plan" ? "plan" : "ask";
+          setMode(kind);
+          setRunKind(kind);
           start(h.active_run_id);
         }
       },
@@ -151,11 +150,14 @@ export default function AskPage() {
       stream.start(run_id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setNotice("Another run is already in progress, so this question was not started. Showing the running one.");
+        const wanted = mode === "plan" ? "research plan" : "question";
+        setNotice(`Another run is already in progress, so your ${wanted} was not started. Showing the running one.`);
         try {
           const h = await getHealth();
           if (h.active_run_id) {
-            if (h.active_kind === "plan") setRunKind("plan");
+            const kind = h.active_kind === "plan" ? "plan" : "ask";
+            setMode(kind);
+            setRunKind(kind);
             stream.start(h.active_run_id);
           }
         } catch {

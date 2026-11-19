@@ -89,10 +89,10 @@ export default function NoveltyBadge({
           {view.reason && <p className="text-[13px] leading-relaxed text-foreground/90">{view.reason}</p>}
           {n > 0 && (
             <ul className="space-y-2.5">
-              {view.prior.map((p) => {
+              {view.prior.map((p, i) => {
                 const num = refs.get(paperKey(p.doc_id));
                 return (
-                  <li key={p.doc_id} className="text-[13px] leading-relaxed">
+                  <li key={`${p.doc_id}-${i}`} className="text-[13px] leading-relaxed">
                     <p className="font-medium leading-snug">
                       {num != null && <span className="mr-1.5 tabular-nums text-muted">[{num}]</span>}
                       {p.title}

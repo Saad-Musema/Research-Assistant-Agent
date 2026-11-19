@@ -110,7 +110,7 @@ export default function RunView({
           </div>
           <div className="flex items-center gap-2">
             {actions}
-            {exportRunId && brief && !live && (
+            {exportRunId && brief && !live && brief.citations.length > 0 && (
               <PlanFromBrief
                 runId={exportRunId}
                 question={question}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { noveltyView } from "@/lib/plan-model";
 import type { Direction, DirectionStatus, Evidence } from "@/lib/types";
 import CitationChip from "./CitationChip";
@@ -85,7 +85,13 @@ export default function DirectionCard({
     onChange({ status: d.status === next ? "draft" : next });
     setExpanded(null);
   };
+  const cancelled = useRef(false);
   const commitNote = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setDraft(null);
+      return;
+    }
     if (draft !== null && draft.trim() !== (d.note ?? "")) onChange({ note: draft.trim() });
     setDraft(null);
   };
@@ -205,13 +211,14 @@ export default function DirectionCard({
           <input
             id={`note-${d.id}`}
             type="text"
+            maxLength={2000}
             value={note}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commitNote}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") {
-                setDraft(null);
+                cancelled.current = true;
                 e.currentTarget.blur();
               }
             }}
