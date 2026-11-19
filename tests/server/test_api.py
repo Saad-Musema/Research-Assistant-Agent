@@ -76,8 +76,17 @@ def test_health(tmp_settings: Settings, services: Services, tmp_path: Path) -> N
     assert body["provider"] == "fake"
     assert body["docs"] == 1 and body["chunks"] >= 1
     assert body["replay"] is False
-    assert set(body) == {"provider", "model", "docs", "chunks", "replay", "active_run_id"}
-    assert body["active_run_id"] is None
+    assert set(body) == {
+        "provider",
+        "model",
+        "docs",
+        "chunks",
+        "replay",
+        "active_run_id",
+        "active_kind",
+        "active_plan_id",
+    }
+    assert body["active_run_id"] is None and body["active_kind"] is None
 
 
 def test_ask_streams_steps_then_brief_then_done(
@@ -426,3 +435,132 @@ def test_api_export_headers_and_404(tmp_settings: Settings, services: Services) 
     assert client.get("/api/runs/nope/export").status_code == 404
     assert client.get("/api/runs/..%2Fx/export").status_code == 404
     assert client.get("/api/runs/r1/export", params={"format": "pdf"}).status_code == 422
+
+
+def _plan_script() -> list:  # type: ignore[type-arg]
+    from tests.crew.test_plan_crew import novelty_calls, proposals
+
+    return [proposals(1, ["E1"]), *novelty_calls(1)]
+
+
+def _scripted(*scripts: list) -> Callable[[], LLM]:  # type: ignore[type-arg]
+    queue = list(scripts)
+    return lambda: FakeLLM(queue.pop(0))
+
+
+def _ask_then_plan(
+    settings: Settings, services: Services, tmp_path: Path
+) -> tuple[TestClient, str, str]:
+    _seed(services, tmp_path)
+    client = _client(settings, services, _scripted(_script(), _plan_script()))
+    body = {"question": QUESTION, "arxiv_enabled": False}
+    ask_id = client.post("/api/ask", json=body).json()["run_id"]
+    _events(client, ask_id)
+    res = client.post(
+        "/api/plans", json={"goal": "Improve", "arxiv_enabled": False, "source_run_ids": [ask_id]}
+    )
+    assert res.status_code == 202
+    return client, res.json()["run_id"], res.json()["plan_id"]
+
+
+def test_api_plan_stream_ends_with_plan_then_done(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
+    events = _events(client, run_id)
+    names = [n for n, _ in events]
+    assert names[-2:] == ["plan", "done"]
+    assert set(names[:-2]) == {"step"}
+    plan = events[-2][1]
+    assert plan["plan_id"] == plan_id and plan["run_id"] == run_id
+    assert plan["directions"][0]["novelty"]["verdict"] == "incremental"
+    # replayed from disk once the in-memory hub is gone
+    fresh = TestClient(create_app(tmp_settings, services=services))
+    again = _events(fresh, run_id)
+    assert [n for n, _ in again][-2:] == ["plan", "done"]
+    assert again[-2][1]["plan_id"] == plan_id
+    kinds = {r["run_id"]: r["kind"] for r in client.get("/api/runs").json()}
+    assert kinds[run_id] == "plan" and sorted(kinds.values()) == ["ask", "plan"]
+    assert client.get(f"/api/runs/{run_id}").status_code == 200
+
+
+def test_api_plan_and_ask_share_busy_lock(
+    tmp_settings: Settings, services: Services, tmp_path: Path
+) -> None:
+    _seed(services, tmp_path)
+    gate = threading.Event()
+    entered = threading.Event()
+
+    def blocked(_: list) -> object:  # type: ignore[type-arg]
+        entered.set()
+        gate.wait(5)
+        return fake_text("{}")
+
+    client = _client(tmp_settings, services, lambda: FakeLLM([blocked]))  # type: ignore[list-item]
+    first = client.post("/api/plans", json={"goal": "G", "arxiv_enabled": False})
+    assert first.status_code == 202
+    assert entered.wait(5)
+    health = client.get("/api/health").json()
+    assert health["active_run_id"] == first.json()["run_id"]
+    assert health["active_kind"] == "plan"
+    assert health["active_plan_id"] == first.json()["plan_id"]
+    assert client.post("/api/ask", json={"question": QUESTION}).status_code == 409
+    assert client.post("/api/plans", json={"goal": "G"}).status_code == 409
+    gate.set()
+    events = _events(client, first.json()["run_id"])
+    assert events[-1][0] == "done" and any(n == "error" for n, _ in events)
+    idle = client.get("/api/health").json()
+    assert (idle["active_run_id"], idle["active_kind"], idle["active_plan_id"]) == (None,) * 3
+
+
+def test_api_plan_replay_miss_and_bad_requests(tmp_settings: Settings, services: Services) -> None:
+    from research_agent.llm.base import ReplayMiss
+
+    def miss(_: list) -> object:  # type: ignore[type-arg]
+        raise ReplayMiss("x")
+
+    client = _client(tmp_settings, services, lambda: FakeLLM([miss]))  # type: ignore[list-item]
+    assert (
+        client.post("/api/plans", json={"goal": "G", "source_run_ids": ["nope"]}).status_code == 400
+    )
+    assert client.post("/api/plans", json={"goal": ""}).status_code == 422
+    run_id = client.post("/api/plans", json={"goal": "G"}).json()["run_id"]
+    events = _events(client, run_id)
+    err = next(d for n, d in events if n == "error")
+    assert err["message"] == "Not in the replay cache: rerun once with network to record it."
+    assert events[-1][0] == "done"
+
+
+def test_api_patch_direction(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+    client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
+    _events(client, run_id)
+    row = client.get("/api/plans").json()[0]
+    assert row["plan_id"] == plan_id
+    assert (row["n_directions"], row["approved"], row["rejected"]) == (1, 0, 0)
+    assert set(row) == {"plan_id", "goal", "created_at", "n_directions", "approved", "rejected"}
+    url = f"/api/plans/{plan_id}/directions/d1"
+    res = client.patch(url, json={"status": "approved", "note": "go"})
+    assert res.status_code == 200
+    assert res.json()["directions"][0]["status"] == "approved"
+    assert client.get(f"/api/plans/{plan_id}").json()["directions"][0]["note"] == "go"
+    assert client.get("/api/plans").json()[0]["approved"] == 1
+    assert client.patch(url, json={"status": "bogus"}).status_code == 422
+    bad_dir = f"/api/plans/{plan_id}/directions/zz"
+    assert client.patch(bad_dir, json={"status": "approved"}).status_code == 404
+    unknown = client.patch("/api/plans/nope/directions/d1", json={"status": "approved"})
+    assert unknown.status_code == 404
+    assert client.get("/api/plans/nope").status_code == 404
+    assert client.get("/api/plans/..%2Fx").status_code == 404
+
+
+def test_api_plan_export(tmp_settings: Settings, services: Services, tmp_path: Path) -> None:
+    client, run_id, plan_id = _ask_then_plan(tmp_settings, services, tmp_path)
+    _events(client, run_id)
+    md = client.get(f"/api/plans/{plan_id}/export")
+    assert md.status_code == 200 and md.headers["content-type"].startswith("text/markdown")
+    assert md.text.startswith("# Research plan")
+    assert f"{plan_id}.md" in md.headers["content-disposition"]
+    html = client.get(f"/api/plans/{plan_id}/export?format=html")
+    assert html.status_code == 200 and "<!doctype html>" in html.text
+    assert client.get(f"/api/plans/{plan_id}/export?format=bib").status_code == 422
+    assert client.get("/api/plans/nope/export").status_code == 404

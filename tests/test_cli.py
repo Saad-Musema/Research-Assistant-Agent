@@ -231,3 +231,79 @@ def test_cli_export_unknown_run_exits_1(env: Settings) -> None:
 def test_cli_export_bad_format_rejected(env: Settings) -> None:
     save_run(env.runs_dir)
     assert runner.invoke(cli.app, ["export", "r1", "--format", "pdf"]).exit_code != 0
+
+
+def _make_plan_via_cli(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> str:
+    from tests.crew.test_plan_crew import novelty_calls, proposals
+
+    runner.invoke(cli.app, ["ingest", str(_write_doc(tmp_path))])
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: FakeLLM(_script()))
+    brief = Brief.model_validate_json(
+        runner.invoke(cli.app, ["ask", QUESTION, "--json", "--no-arxiv"]).stdout
+    )
+    script = [proposals(1, ["E1"]), *novelty_calls(1)]
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: FakeLLM(script))
+    res = runner.invoke(
+        cli.app,
+        ["plan", "Improve Hopfield storage", "--from-run", brief.run_id, "--no-arxiv", *extra],
+    )
+    assert res.exit_code == 0, res.output
+    return res.stdout
+
+
+def test_cli_plan_from_run_prints_directions(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _make_plan_via_cli(env, tmp_path, monkeypatch)
+    assert "t0" in out and "Incremental" in out
+    files = list((env.runs_dir / "plans").glob("*.json"))
+    assert len(files) == 1 and files[0].stem in out
+    listing = runner.invoke(cli.app, ["plans"])
+    assert listing.exit_code == 0 and files[0].stem in listing.output
+    shown = runner.invoke(cli.app, ["plan-show", files[0].stem])
+    assert shown.exit_code == 0 and "t0" in shown.output
+
+
+def test_cli_plan_json_prints_plan(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from research_agent.crew.plan_messages import ResearchPlan
+
+    plan = ResearchPlan.model_validate_json(
+        _make_plan_via_cli(env, tmp_path, monkeypatch, "--json")
+    )
+    assert plan.directions[0].title == "t0"
+
+
+def test_cli_plan_unknown_run_exits_1(env: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: FakeLLM([]))
+    res = runner.invoke(cli.app, ["plan", "g", "--from-run", "nope", "--no-arxiv"])
+    assert res.exit_code == 1 and "No run nope" in res.output
+
+
+def test_cli_plan_set_updates_status(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_plan_via_cli(env, tmp_path, monkeypatch)
+    pid = next((env.runs_dir / "plans").glob("*.json")).stem
+    res = runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--note", "go"])
+    assert res.exit_code == 0, res.output
+    saved = json.loads((env.runs_dir / "plans" / f"{pid}.json").read_text())
+    assert saved["directions"][0]["status"] == "approved"
+    assert saved["directions"][0]["note"] == "go"
+    assert runner.invoke(cli.app, ["plan-set", pid, "d1", "maybe"]).exit_code != 0
+    assert runner.invoke(cli.app, ["plan-set", pid, "zz", "approved"]).exit_code == 1
+    assert runner.invoke(cli.app, ["plan-set", "nope", "d1", "approved"]).exit_code == 1
+
+
+def test_cli_export_plan(env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _make_plan_via_cli(env, tmp_path, monkeypatch)
+    pid = next((env.runs_dir / "plans").glob("*.json")).stem
+    md = runner.invoke(cli.app, ["export-plan", pid])
+    assert md.exit_code == 0 and md.stdout.startswith("# Research plan")
+    out = tmp_path / "plan.html"
+    res = runner.invoke(cli.app, ["export-plan", pid, "--format", "html", "--out", str(out)])
+    assert res.exit_code == 0 and "<!doctype html>" in out.read_text(encoding="utf-8")
+    assert runner.invoke(cli.app, ["export-plan", "nope"]).exit_code == 1

@@ -61,6 +61,212 @@
         }
       }
     },
+    "/api/plans": {
+      "get": {
+        "summary": "List Plans",
+        "operationId": "list_plans_api_plans_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlanSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Plans Api Plans Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start Plan",
+        "operationId": "start_plan_api_plans_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plans/{plan_id}": {
+      "get": {
+        "summary": "Plan Detail",
+        "operationId": "plan_detail_api_plans__plan_id__get",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchPlan"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plans/{plan_id}/directions/{direction_id}": {
+      "patch": {
+        "summary": "Patch Direction",
+        "operationId": "patch_direction_api_plans__plan_id__directions__direction_id__patch",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          },
+          {
+            "name": "direction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Direction Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectionPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchPlan"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/plans/{plan_id}/export": {
+      "get": {
+        "summary": "Export Plan",
+        "operationId": "export_plan_api_plans__plan_id__export_get",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "md",
+                "html"
+              ],
+              "type": "string",
+              "default": "md",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs/{run_id}/events": {
       "get": {
         "summary": "Run Events",
@@ -510,6 +716,152 @@
         ],
         "title": "ComparisonRow"
       },
+      "Direction": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "hypothesis": {
+            "type": "string",
+            "title": "Hypothesis"
+          },
+          "falsifying_experiment": {
+            "type": "string",
+            "title": "Falsifying Experiment"
+          },
+          "smallest_experiment": {
+            "type": "string",
+            "title": "Smallest Experiment"
+          },
+          "baselines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Baselines"
+          },
+          "metrics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Metrics"
+          },
+          "ablations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ablations"
+          },
+          "confounds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Confounds"
+          },
+          "eids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Eids"
+          },
+          "novelty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Novelty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prior_work": {
+            "items": {
+              "$ref": "#/components/schemas/PriorWork"
+            },
+            "type": "array",
+            "title": "Prior Work"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status",
+            "default": "draft"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "hypothesis",
+          "falsifying_experiment",
+          "smallest_experiment",
+          "baselines",
+          "metrics",
+          "ablations",
+          "confounds",
+          "eids"
+        ],
+        "title": "Direction"
+      },
+      "DirectionPatch": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "approved",
+              "rejected"
+            ],
+            "title": "Status"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "DirectionPatch"
+      },
       "EvalReport": {
         "properties": {
           "config": {
@@ -647,6 +999,32 @@
               }
             ],
             "title": "Active Run Id"
+          },
+          "active_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "plan"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Kind"
+          },
+          "active_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Plan Id"
           }
         },
         "type": "object",
@@ -898,6 +1276,228 @@
         ],
         "title": "LibraryResponse"
       },
+      "Novelty": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "novel",
+              "incremental",
+              "done_before"
+            ],
+            "title": "Verdict"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "eids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Eids"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "library",
+              "library+arxiv"
+            ],
+            "title": "Scope"
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "reason",
+          "eids",
+          "scope"
+        ],
+        "title": "Novelty"
+      },
+      "PlanRequest": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Goal"
+          },
+          "arxiv_enabled": {
+            "type": "boolean",
+            "title": "Arxiv Enabled",
+            "default": true
+          },
+          "source_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Source Run Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "title": "PlanRequest"
+      },
+      "PlanResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "plan_id"
+        ],
+        "title": "PlanResponse"
+      },
+      "PlanSummary": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "n_directions": {
+            "type": "integer",
+            "title": "N Directions"
+          },
+          "approved": {
+            "type": "integer",
+            "title": "Approved"
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "goal",
+          "created_at",
+          "n_directions",
+          "approved",
+          "rejected"
+        ],
+        "title": "PlanSummary"
+      },
+      "PriorWork": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "eids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Eids"
+          },
+          "how_it_differs": {
+            "type": "string",
+            "title": "How It Differs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc_id",
+          "title",
+          "eids",
+          "how_it_differs"
+        ],
+        "title": "PriorWork"
+      },
+      "ResearchPlan": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "source_run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Run Ids"
+          },
+          "directions": {
+            "items": {
+              "$ref": "#/components/schemas/Direction"
+            },
+            "type": "array",
+            "title": "Directions"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "goal",
+          "source_run_ids",
+          "directions",
+          "run_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ResearchPlan"
+      },
       "Run": {
         "properties": {
           "run_id": {
@@ -1004,6 +1604,15 @@
             },
             "type": "object",
             "title": "Totals"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "plan"
+            ],
+            "title": "Kind",
+            "default": "ask"
           }
         },
         "type": "object",

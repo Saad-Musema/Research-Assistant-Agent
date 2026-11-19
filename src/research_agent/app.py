@@ -127,14 +127,23 @@ def load_run_bundle(settings: Settings, run_id: str) -> tuple[Run, Brief, dict[s
         raise FileNotFoundError(run_id)
     run = RunRecorder.load(run_file)
     brief = Brief.model_validate_json(brief_file.read_text(encoding="utf-8"))
-    docs: dict[str, DocMeta] = {}
-    if settings.db_path is not None and settings.db_path.exists():
-        store = ChunkStore(settings.db_path)
-        try:
-            docs = {d.doc_id: d for d in store.list_docs()}
-        finally:
-            store.close()
-    return run, brief, docs
+    return run, brief, library_docs(settings)
+
+
+def library_docs(settings: Settings) -> dict[str, DocMeta]:
+    if settings.db_path is None or not settings.db_path.exists():
+        return {}
+    store = ChunkStore(settings.db_path)
+    try:
+        return {d.doc_id: d for d in store.list_docs()}
+    finally:
+        store.close()
+
+
+def check_source_runs(settings: Settings, run_ids: Sequence[str]) -> None:
+    """ValueError for the first run id that has no saved brief."""
+    for rid in run_ids:
+        _source_brief_path(settings, rid)
 
 
 def make_plan(
@@ -147,6 +156,7 @@ def make_plan(
     source_run_ids: Sequence[str] = (),
     on_step: Callable[[Step], None] | None = None,
     run_id: str | None = None,
+    plan_id: str | None = None,
 ) -> tuple[ResearchPlan, Path]:
     briefs = [_load_source_brief(settings, rid) for rid in source_run_ids]
     ctx = tool_context(settings, services, settings.scout_ingest_budget, arxiv_enabled)
@@ -154,7 +164,7 @@ def make_plan(
     recorder = RunRecorder(goal, config, run_id=run_id, on_step=on_step)
     crew = PlanCrew(llm, services.registry, ctx, settings)
     try:
-        plan = crew.run(goal, recorder, briefs)
+        plan = crew.run(goal, recorder, briefs, plan_id)
     except BaseException:
         recorder.save(settings.runs_dir)  # keep the partial trace of a failed run
         raise
@@ -165,10 +175,15 @@ def make_plan(
     return plan, crew.plan_path
 
 
-def _load_source_brief(settings: Settings, run_id: str) -> Brief:
+def _source_brief_path(settings: Settings, run_id: str) -> Path:
     path = settings.runs_dir / f"{run_id}.brief.json"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id) or not path.is_file():
         raise ValueError(f"No run {run_id}")
+    return path
+
+
+def _load_source_brief(settings: Settings, run_id: str) -> Brief:
+    path = _source_brief_path(settings, run_id)
     return Brief.model_validate_json(path.read_text(encoding="utf-8"))
 
 

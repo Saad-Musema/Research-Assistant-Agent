@@ -15,16 +15,21 @@ from research_agent.app import (
     build_services,
     fetch_arxiv_ids,
     library_counts,
+    library_docs,
     load_run_bundle,
 )
+from research_agent.app import make_plan as run_make_plan
 from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
+from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 from research_agent.eval.dataset import load_dataset
 from research_agent.eval.runner import EvalReport, report_path, run_eval
 from research_agent.export import render_export
+from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import skip_reason
 from research_agent.llm.base import ReplayMiss
 from research_agent.llm.factory import make_llm
+from research_agent.plans.store import PlanStore
 from research_agent.trace.html import render_run_html
 from research_agent.trace.recorder import RunRecorder
 
@@ -238,6 +243,160 @@ def export(
         err.print(f"[red]No run {escape(run_id)}[/red]")
         raise typer.Exit(1) from e
     text = render_export(format_.value, brief, run, docs)
+    if out is None:
+        sys.stdout.write(text)
+        return
+    out.write_text(text, encoding="utf-8")
+    console.print(str(out), highlight=False)
+
+
+_NOVELTY_BADGE = {"novel": "green", "incremental": "yellow", "done_before": "red"}
+_NOVELTY_LABEL = {
+    "novel": "No closer prior work",
+    "incremental": "Incremental",
+    "done_before": "Done before",
+}
+_STATUS_COLOUR = {"approved": "green", "rejected": "red", "draft": "white"}
+
+
+def _plan_store() -> PlanStore:
+    plans_dir = get_settings().plans_dir
+    assert plans_dir is not None
+    return PlanStore(plans_dir)
+
+
+def _load_plan(plan_id: str) -> ResearchPlan:
+    plan = _plan_store().get(plan_id)
+    if plan is None:
+        err.print(f"[red]No plan {escape(plan_id)}[/red]")
+        raise typer.Exit(1)
+    return plan
+
+
+def _render_plan(plan: ResearchPlan, path: Path | None = None) -> None:
+    console.print(f"[bold]{escape(plan.goal)}[/bold]  ({plan.plan_id})")
+    if plan.degraded_reason:
+        console.print(f"[yellow]Degraded: {escape(plan.degraded_reason)}[/yellow]")
+    for d in plan.directions:
+        n = d.novelty
+        badge = "not checked"
+        colour = "white"
+        if n is not None:
+            colour = _NOVELTY_BADGE[n.verdict]
+            badge = f"{_NOVELTY_LABEL[n.verdict]} ({n.scope})"
+        status = f"[{_STATUS_COLOUR[d.status]}]{d.status}[/]"
+        console.print(
+            f"\n{d.id}  [bold]{escape(d.title)}[/bold]  {status}  [{colour}]\\[{badge}][/]"
+        )
+        console.print(f"  {escape(d.summary)}", highlight=False)
+        console.print(f"  Hypothesis: {escape(d.hypothesis)}", highlight=False)
+        if d.note:
+            console.print(f"  Note: {escape(d.note)}", highlight=False)
+    if path is not None:
+        console.print(f"\nPlan: {path}", highlight=False)
+
+
+@app.command()
+def plan(
+    goal: str,
+    from_run: Annotated[
+        list[str] | None, typer.Option("--from-run", help="Reuse the evidence of a saved run")
+    ] = None,
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+    no_arxiv: Annotated[bool, typer.Option("--no-arxiv", help="Disable arXiv access")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Print only the plan JSON")] = False,
+) -> None:
+    """Propose research directions for a goal and check each one for novelty."""
+    settings = get_settings()
+    try:
+        llm = make_llm(settings, replay)
+    except ValueError as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(2) from e
+    services = build_services(settings)
+    try:
+        plan_, path = run_make_plan(
+            settings,
+            goal,
+            llm=llm,
+            services=services,
+            arxiv_enabled=not no_arxiv,
+            source_run_ids=from_run or [],
+        )
+    except ReplayMiss as e:
+        err.print(REPLAY_MISS_MSG, highlight=False)
+        raise typer.Exit(3) from e
+    except ValueError as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
+    if json_out:
+        sys.stdout.write(plan_.model_dump_json(indent=2) + "\n")
+        return
+    _render_plan(plan_, path)
+
+
+@app.command()
+def plans() -> None:
+    """List saved research plans."""
+    table = Table("plan", "goal", "created", "directions", "approved", "rejected")
+    table.columns[0].no_wrap = True
+    for p in _plan_store().list():
+        table.add_row(
+            p.plan_id,
+            escape(p.goal),
+            p.created_at,
+            str(len(p.directions)),
+            str(sum(1 for d in p.directions if d.status == "approved")),
+            str(sum(1 for d in p.directions if d.status == "rejected")),
+        )
+    console.print(table)
+
+
+@app.command("plan-show")
+def plan_show(plan_id: str) -> None:
+    """Show one research plan."""
+    _render_plan(_load_plan(plan_id))
+
+
+class _Decision(StrEnum):
+    approved = "approved"
+    rejected = "rejected"
+
+
+@app.command("plan-set")
+def plan_set(
+    plan_id: str,
+    direction_id: str,
+    status: _Decision,
+    note: Annotated[str | None, typer.Option("--note", help="Why")] = None,
+) -> None:
+    """Approve or reject one direction of a plan."""
+    chosen: DirectionStatus = status.value
+    try:
+        _plan_store().update_direction(plan_id, direction_id, chosen, note)
+    except KeyError as e:
+        err.print(f"[red]No plan or direction: {escape(plan_id)} {escape(direction_id)}[/red]")
+        raise typer.Exit(1) from e
+    console.print(f"{plan_id} {direction_id}: {chosen}", highlight=False)
+
+
+class _PlanFormat(StrEnum):
+    md = "md"
+    html = "html"
+
+
+@app.command("export-plan")
+def export_plan(
+    plan_id: str,
+    format_: Annotated[
+        _PlanFormat, typer.Option("--format", help="Output format")
+    ] = _PlanFormat.md,
+    out: Annotated[Path | None, typer.Option("--out", help="Write to a file")] = None,
+) -> None:
+    """Export a research plan as Markdown or a self-contained HTML page."""
+    plan_ = _load_plan(plan_id)
+    docs = library_docs(get_settings())
+    text = plan_to_markdown(plan_, docs) if format_ is _PlanFormat.md else plan_to_html(plan_, docs)
     if out is None:
         sys.stdout.write(text)
         return
