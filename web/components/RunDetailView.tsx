@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import PlanView from "@/components/PlanView";
 import RunView from "@/components/RunView";
-import { getRun, replayGapMs } from "@/lib/api";
+import { getPlan, getRun, replayGapMs } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useFetch, useRunStream } from "@/lib/hooks";
+import type { ResearchPlan } from "@/lib/types";
 
 export default function RunDetailView({ runId }: { runId: string }) {
   const { data, error, loading, reload } = useFetch(() => getRun(runId), runId);
@@ -47,6 +48,22 @@ export default function RunDetailView({ runId }: { runId: string }) {
     return () => clearTimeout(id);
   }, [shown, total, steps]);
 
+  // A plan run's final step holds the plan as drafted; later edits live in the store.
+  const finalOut = steps?.find((s) => s.kind === "final")?.output;
+  const planId = finalOut && "plan_id" in finalOut ? finalOut.plan_id : null;
+  const [stored, setStored] = useState<{ id: string; plan: ResearchPlan | null } | null>(null);
+  useEffect(() => {
+    if (!planId) return;
+    let cancelled = false;
+    getPlan(planId).then(
+      (plan) => !cancelled && setStored({ id: planId, plan }),
+      () => !cancelled && setStored({ id: planId, plan: null }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [planId]);
+
   if (loading) return <p className="text-sm text-muted">Loading...</p>;
   if (error || !data) {
     return (
@@ -65,11 +82,12 @@ export default function RunDetailView({ runId }: { runId: string }) {
   // A plan run keeps its plan on the final step.
   const planStep = run.steps.find((s) => s.kind === "final" && "directions" in s.output);
   if (planStep && planStep.kind === "final" && "directions" in planStep.output) {
+    if (planId && stored?.id !== planId) return <p className="text-sm text-muted">Loading...</p>;
     return (
       <PlanView
         goal={run.question}
         steps={run.steps}
-        plan={planStep.output}
+        plan={(stored?.id === planId && stored.plan) || planStep.output}
         live={false}
         meta={
           <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted">
