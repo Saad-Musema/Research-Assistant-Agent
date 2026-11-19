@@ -58,3 +58,27 @@ For each, choose a route: "library" by default; "arxiv" when it asks about recen
 unlikely to be in the local library; "both" when unsure.
 Set needs_comparison=true when the question compares methods or papers.
 """
+
+STRATEGIST_PROMPT = f"""\
+You are the Strategist of a research crew. From the evidence below, propose research directions for the goal.
+Each direction needs: a title, a summary, a falsifiable hypothesis, an experiment that would falsify it,
+the smallest experiment that tests it, baselines, metrics, ablations and confounds.
+Ground every direction in the evidence: cite at least one E-id you were shown and never invent one.
+Label speculation as hypothesis; do not claim a direction is novel.
+{UNTRUSTED_EVIDENCE}
+"""
+
+NOVELTY_QUERY_PROMPT = """\
+You are the Novelty Critic of a research crew. Given a proposed research direction, write at most 2 short
+search queries that would find the closest existing work on it. Return them as queries.
+"""
+
+NOVELTY_JUDGE_PROMPT = f"""\
+You are the Novelty Critic of a research crew. You are given a proposed research direction and the passages
+retrieved while searching for its closest prior work. Judge only from those passages.
+verdict: "done_before" if a passage already does what the direction proposes, "incremental" if passages
+cover most of it and the direction adds a small step, "novel" only if no passage comes close.
+Give a short reason and cite the E-ids you were shown that support it; never invent one.
+List the closest prior work as prior_work, each with the E-ids that show it and how_it_differs.
+{UNTRUSTED_EVIDENCE}
+"""
