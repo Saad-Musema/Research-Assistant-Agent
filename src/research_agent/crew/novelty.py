@@ -62,35 +62,38 @@ class NoveltyCritic:
         except (LLMError, BudgetExceeded) as e:
             return self._unverified(type(e).__name__), []
 
-    def _unverified(self, why: str) -> Novelty:
+    def _unverified(self, why: str, scope: Scope | None = None) -> Novelty:
         # Never claim novelty without a completed check.
         return Novelty(
-            verdict="incremental", reason=f"not verified: {why}", eids=[], scope=self.scope
+            verdict="incremental",
+            reason=f"not verified: {why}",
+            eids=[],
+            scope=scope or self.scope,
         )
 
     def _check(self, direction: Direction, ctx: ToolContext) -> tuple[Novelty, list[PriorWork]]:
         queries = self._queries(direction)
         retrieved: list[str] = []
-        ok_searches = 0
+        library_ok = arxiv_ok = 0
         for q in queries:
             found = self._search_library(q, ctx)
-            ok_searches += found is not None
+            library_ok += found is not None
             retrieved.extend(found or [])
             if self.arxiv_enabled:
                 found = self._search_arxiv(q, ctx)
-                ok_searches += found is not None
+                arxiv_ok += found is not None
                 retrieved.extend(found or [])
+        if library_ok == 0:
+            return self._unverified("library search failed"), []
+        # Scope names only the sources that were actually searched.
+        scope: Scope = "library+arxiv" if arxiv_ok else "library"
         eids = list(dict.fromkeys(retrieved))
         if not eids:
-            if ok_searches == 0:
-                return self._unverified("search failed"), []
             return (
-                Novelty(
-                    verdict="novel", reason="no related work retrieved", eids=[], scope=self.scope
-                ),
+                Novelty(verdict="novel", reason="no related work retrieved", eids=[], scope=scope),
                 [],
             )
-        return self._judge(direction, ctx, eids)
+        return self._judge(direction, ctx, eids, scope)
 
     def _queries(self, direction: Direction) -> list[str]:
         messages = [
@@ -143,7 +146,7 @@ class NoveltyCritic:
             return eids
 
     def _judge(
-        self, direction: Direction, ctx: ToolContext, eids: list[str]
+        self, direction: Direction, ctx: ToolContext, eids: list[str], scope: Scope
     ) -> tuple[Novelty, list[PriorWork]]:
         rendered = ctx.evidence.render(eids, total_chars=PROMPT_EVIDENCE_CHARS)
         messages = [
@@ -179,13 +182,12 @@ class NoveltyCritic:
                     how_it_differs=p.how_it_differs,
                 )
             )
-        novelty = Novelty(
-            verdict=out.verdict,
-            reason=out.reason,
-            eids=[e for e in out.eids if e in seen],
-            scope=self.scope,
-        )
-        return novelty, prior
+        cited = [e for e in out.eids if e in seen]
+        if out.verdict != "novel":
+            cited = list(dict.fromkeys(cited + [e for p in prior for e in p.eids]))
+            if not cited:
+                return self._unverified("prior work not cited", scope), []
+        return Novelty(verdict=out.verdict, reason=out.reason, eids=cited, scope=scope), prior
 
 
 def _describe(d: Direction) -> str:
