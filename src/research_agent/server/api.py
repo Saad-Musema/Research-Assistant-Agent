@@ -6,7 +6,7 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,26 +17,36 @@ from research_agent.app import (
     Services,
     ask,
     build_services,
+    check_source_runs,
     fetch_arxiv_ids,
     library_counts,
+    library_docs,
     load_run_bundle,
+    make_plan,
 )
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
+from research_agent.crew.plan_messages import ResearchPlan
 from research_agent.export import MEDIA_TYPES, ExportFormat, render_export
+from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import IngestReport, skip_reason
 from research_agent.llm.base import LLM, ReplayMiss
 from research_agent.llm.factory import make_llm
+from research_agent.plans.store import PlanStore, new_plan_id
 from research_agent.server.runs import RunHub
 from research_agent.server.schemas import (
     ArxivRequest,
     AskRequest,
     AskResponse,
+    DirectionPatch,
     EvalReportOut,
     Health,
     IngestReportOut,
     LibraryDoc,
     LibraryResponse,
+    PlanRequest,
+    PlanResponse,
+    PlanSummary,
     RunDetail,
     RunSummary,
 )
@@ -46,6 +56,7 @@ _UPLOAD_EXTS = {".pdf", ".txt", ".md", ".docx"}
 _MAX_UPLOAD = 50 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PING_S = 15
+PlanExportFormat = Literal["md", "html"]
 REPLAY_MISS_MSG = "Not in the replay cache: rerun once with network to record it."
 
 
@@ -115,6 +126,8 @@ def create_app(
     )
     hub = RunHub()
     active: dict[str, tuple[str, str]] = {}  # run_id -> (question, created_at)
+    active_plans: dict[str, str] = {}  # run_id -> plan_id, for plan runs only
+    plans = PlanStore(settings.plans_dir) if settings.plans_dir else None
     run_lock = threading.Lock()
     lib_lock = threading.Lock()
     svc_lock = threading.Lock()
@@ -139,13 +152,16 @@ def create_app(
     @app.get("/api/health", response_model=Health)
     def health() -> Health:
         docs, chunks = library_counts(settings)
+        run_id = next(iter(active), None)
         return Health(
             provider=settings.provider,
             model=settings.model or "",
             docs=docs,
             chunks=chunks,
             replay=replay,
-            active_run_id=next(iter(active), None),
+            active_run_id=run_id,
+            active_kind=None if run_id is None else ("plan" if run_id in active_plans else "ask"),
+            active_plan_id=active_plans.get(run_id) if run_id else None,
         )
 
     def worker(run_id: str, req: AskRequest, llm: LLM, svc: Services) -> None:
@@ -199,6 +215,107 @@ def create_app(
                 active.clear()
                 run_lock.release()
 
+    def plan_worker(run_id: str, plan_id: str, req: PlanRequest, llm: LLM, svc: Services) -> None:
+        def on_step(step: Step) -> None:
+            hub.push(run_id, "step", step.model_dump(mode="json"))
+
+        try:
+            plan, _ = make_plan(
+                settings,
+                req.goal,
+                llm=llm,
+                services=svc,
+                arxiv_enabled=req.arxiv_enabled,
+                source_run_ids=req.source_run_ids,
+                on_step=on_step,
+                run_id=run_id,
+                plan_id=plan_id,
+            )
+            hub.push(run_id, "plan", plan.model_dump(mode="json"))
+        except ReplayMiss:
+            hub.push(run_id, "error", {"message": REPLAY_MISS_MSG})
+        except Exception as e:  # noqa: BLE001
+            hub.push(run_id, "error", {"message": f"{type(e).__name__}: {e}"})
+        finally:
+            active.pop(run_id, None)
+            active_plans.pop(run_id, None)
+            run_lock.release()
+            hub.push(run_id, "done", {})
+
+    @app.post("/api/plans", status_code=202, response_model=PlanResponse)
+    def start_plan(req: PlanRequest) -> PlanResponse:
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a run is in progress")
+        started = False
+        try:
+            try:
+                check_source_runs(settings, req.source_run_ids)
+                llm = make()
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            svc = get_services()
+            run_id, plan_id = _new_run_id(), new_plan_id()
+            hub.create(run_id)
+            active[run_id] = (req.goal, datetime.now().isoformat(timespec="seconds"))
+            active_plans[run_id] = plan_id
+            threading.Thread(
+                target=plan_worker,
+                args=(run_id, plan_id, req, llm, svc),
+                daemon=True,
+                name=f"plan-{run_id}",
+            ).start()
+            started = True
+            return PlanResponse(run_id=run_id, plan_id=plan_id)
+        finally:
+            if not started:
+                active.clear()
+                active_plans.clear()
+                run_lock.release()
+
+    def get_plan(plan_id: str) -> ResearchPlan:
+        plan = plans.get(plan_id) if plans else None
+        if plan is None:
+            raise HTTPException(404, "plan not found")
+        return plan
+
+    @app.get("/api/plans", response_model=list[PlanSummary])
+    def list_plans() -> list[PlanSummary]:
+        return [
+            PlanSummary(
+                plan_id=p.plan_id,
+                goal=p.goal,
+                created_at=p.created_at,
+                n_directions=len(p.directions),
+                approved=sum(1 for d in p.directions if d.status == "approved"),
+                rejected=sum(1 for d in p.directions if d.status == "rejected"),
+            )
+            for p in (plans.list() if plans else [])
+        ]
+
+    @app.get("/api/plans/{plan_id}", response_model=ResearchPlan)
+    def plan_detail(plan_id: str) -> ResearchPlan:
+        return get_plan(plan_id)
+
+    @app.patch("/api/plans/{plan_id}/directions/{direction_id}", response_model=ResearchPlan)
+    def patch_direction(plan_id: str, direction_id: str, body: DirectionPatch) -> ResearchPlan:
+        get_plan(plan_id)
+        assert plans is not None
+        try:
+            return plans.update_direction(plan_id, direction_id, body.status, body.note)
+        except KeyError as e:
+            raise HTTPException(404, "direction not found") from e
+
+    @app.get("/api/plans/{plan_id}/export")
+    def export_plan(plan_id: str, format: PlanExportFormat = "md") -> Response:
+        plan = get_plan(plan_id)
+        docs = library_docs(settings)
+        text = plan_to_markdown(plan, docs) if format == "md" else plan_to_html(plan, docs)
+        return Response(
+            text,
+            media_type=MEDIA_TYPES[format],
+            headers={"Content-Disposition": f'attachment; filename="{plan_id}.{format}"'},
+        )
+
     async def from_hub(run_id: str) -> AsyncIterator[dict[str, str]]:
         async for name, data in hub.subscribe(run_id):
             yield {"event": name, "data": json.dumps(data)}
@@ -210,6 +327,9 @@ def create_app(
         brief = read_brief(run_id)
         if brief is not None:
             yield {"event": "brief", "data": json.dumps(brief)}
+        final = next((s for s in reversed(run.steps) if s.kind == "final"), None)
+        if run.config.get("kind") == "plan" and final is not None:
+            yield {"event": "plan", "data": json.dumps(final.output)}
         yield {"event": "done", "data": "{}"}
 
     @app.get("/api/runs/{run_id}/events")
@@ -240,6 +360,7 @@ def create_app(
                         created_at=raw["created_at"],
                         status=brief["status"] if brief else None,
                         totals=raw.get("totals", {}),
+                        kind="plan" if raw.get("config", {}).get("kind") == "plan" else "ask",
                     )
                 )
             except (OSError, ValueError, KeyError):

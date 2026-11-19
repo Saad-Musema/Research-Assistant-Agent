@@ -31,7 +31,13 @@ class PlanCrew:
         self.settings = settings
         self.plan_path: Path | None = None
 
-    def run(self, goal: str, recorder: RunRecorder, source_briefs: list[Brief]) -> ResearchPlan:
+    def run(
+        self,
+        goal: str,
+        recorder: RunRecorder,
+        source_briefs: list[Brief],
+        plan_id: str | None = None,
+    ) -> ResearchPlan:
         s = self.settings
         self.ctx.evidence = EvidenceStore()
         self.ctx.ingested = []
@@ -48,7 +54,7 @@ class PlanCrew:
             self._gather(goal, recorder, budget, degraded)
         directions = self._propose(goal, recorder, budget, degraded)
         self._check_novelty(directions, recorder, budget, degraded)
-        return self._finish(goal, recorder, source_briefs, directions, degraded)
+        return self._finish(goal, recorder, source_briefs, directions, degraded, plan_id)
 
     def _gather(
         self, goal: str, recorder: RunRecorder, budget: Budget, degraded: list[str]
@@ -138,10 +144,11 @@ class PlanCrew:
         briefs: list[Brief],
         directions: list[Direction],
         degraded: list[str],
+        plan_id: str | None = None,
     ) -> ResearchPlan:
         now = datetime.now().isoformat(timespec="seconds")
         plan = ResearchPlan(
-            plan_id=new_plan_id(),
+            plan_id=plan_id or new_plan_id(),
             goal=goal,
             source_run_ids=[b.run_id for b in briefs],
             directions=directions,
