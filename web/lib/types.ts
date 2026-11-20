@@ -326,6 +326,7 @@ export interface Novelty {
 }
 
 export type ExperimentVerdict = "supported" | "refuted" | "inconclusive";
+export type DirectionExperimentVerdict = ExperimentVerdict | "invalid" | "failed";
 export type ExperimentStatus =
   | "queued"
   | "writing"
@@ -358,7 +359,7 @@ export interface ExperimentSpec {
 export interface RunResultOut {
   condition: string;
   seed: number;
-  acc_matrix: number[][];
+  acc_matrix: (number | null)[][];
   acc: number | null;
   bwt: number | null;
   forgetting: number | null;
@@ -414,7 +415,7 @@ export interface Direction {
   status: DirectionStatus;
   note: string | null;
   experiment_id?: string | null;
-  experiment_verdict?: ExperimentVerdict | null;
+  experiment_verdict?: DirectionExperimentVerdict | null;
 }
 
 export interface ResearchPlan {
