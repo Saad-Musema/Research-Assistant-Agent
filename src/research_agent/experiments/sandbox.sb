@@ -1,0 +1,41 @@
+(version 1)
+(deny default)
+
+(allow process-fork)
+(allow process-exec)
+(allow signal (target self))
+(allow sysctl-read)
+(allow mach-lookup)
+(allow ipc-posix-shm)
+
+; no network of any kind
+(deny network*)
+
+; reads: system libraries, interpreter and env, harness, MNIST, experiment dir
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/System")
+  (subpath "/Library/Frameworks")
+  (subpath "/Library/Preferences")
+  (subpath "/private/var/db")
+  (subpath "/private/etc")
+  (subpath "/dev")
+  (subpath (param "PY_PREFIX"))
+  (subpath (param "PY_BASE_PREFIX"))
+  (subpath (param "HARNESS_ROOT"))
+  (literal (param "MNIST_PATH"))
+  (subpath (param "EXP_DIR")))
+(allow file-map-executable
+  (subpath "/usr/lib")
+  (subpath "/System")
+  (subpath (param "PY_PREFIX"))
+  (subpath (param "PY_BASE_PREFIX"))
+  (subpath (param "EXP_DIR")))
+
+; writes: experiment folder only
+(allow file-write*
+  (subpath (param "EXP_DIR"))
+  (literal "/dev/null"))
