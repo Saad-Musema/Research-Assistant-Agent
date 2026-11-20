@@ -49,6 +49,8 @@ class Direction(BaseModel):
     prior_work: list[PriorWork] = Field(default_factory=list)
     status: DirectionStatus = "draft"
     note: str | None = None
+    experiment_id: str | None = None
+    experiment_verdict: Literal["supported", "refuted", "inconclusive"] | None = None
 
     _clean_eids = field_validator("eids")(clean_eids)
 

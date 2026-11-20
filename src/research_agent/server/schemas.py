@@ -75,7 +75,7 @@ class RunDetail(BaseModel):
 class LibraryDoc(BaseModel):
     doc_id: str
     title: str
-    origin: Literal["file", "arxiv"]
+    origin: Literal["file", "arxiv", "experiment"]
     path: str | None
     authors: list[str]
     year: int | None
