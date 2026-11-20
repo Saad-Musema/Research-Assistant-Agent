@@ -30,6 +30,7 @@ from research_agent.eval.novelty import (
 )
 from research_agent.eval.novelty import report_path as novelty_report_path
 from research_agent.eval.runner import EvalReport, report_path, run_eval
+from research_agent.experiments.setup import setup_experiment_env
 from research_agent.export import render_export
 from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import skip_reason
@@ -497,6 +498,23 @@ def _dir_stats(path: Path | None) -> tuple[int, int]:
         return 0, 0
     files = [p for p in path.rglob("*") if p.is_file()]
     return len(files), sum(p.stat().st_size for p in files)
+
+
+@app.command("experiments-setup")
+def experiments_setup(
+    yes: Annotated[bool, typer.Option("--yes", help="Approve the MNIST download")] = False,
+) -> None:
+    """Create the experiment environment and fetch MNIST (asks before downloading)."""
+
+    def approve(url: str, size: int) -> bool:
+        return yes or typer.confirm(f"Download {url} ({size / 1e6:.1f} MB)?")
+
+    try:
+        env = setup_experiment_env(get_settings(), approve_download=approve)
+    except (RuntimeError, ValueError) as exc:
+        err.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"python: {env.python}\nlock: {env.lock_hash[:12]}\nmnist: {env.mnist}")
 
 
 @app.command()

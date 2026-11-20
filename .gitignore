@@ -218,3 +218,9 @@ web/node_modules/
 web/.next/
 web/AGENTS.md
 web/CLAUDE.md
+
+# Experiments
+experiments/.venv/
+experiments/runs/
+data/mnist.npz
+data/mnist.npz.part

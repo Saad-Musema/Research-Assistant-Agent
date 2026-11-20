@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     papers_dir: Path | None = None
     runs_dir: Path = Path("runs")
     plans_dir: Path | None = None
+    experiments_dir: Path = Path("experiments")
+    mnist_path: Path | None = None
 
     provider: Literal["openai_compat", "anthropic", "fake"] = "openai_compat"
     model: str | None = None
@@ -51,6 +53,8 @@ class Settings(BaseSettings):
             self.papers_dir = self.data_dir / "papers"
         if self.plans_dir is None:
             self.plans_dir = self.runs_dir / "plans"
+        if self.mnist_path is None:
+            self.mnist_path = self.data_dir / "mnist.npz"
         return self
 
 
