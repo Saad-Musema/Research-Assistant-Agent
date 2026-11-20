@@ -50,7 +50,9 @@ class Direction(BaseModel):
     status: DirectionStatus = "draft"
     note: str | None = None
     experiment_id: str | None = None
-    experiment_verdict: Literal["supported", "refuted", "inconclusive"] | None = None
+    experiment_verdict: (
+        Literal["supported", "refuted", "inconclusive", "invalid", "failed"] | None
+    ) = None
 
     _clean_eids = field_validator("eids")(clean_eids)
 

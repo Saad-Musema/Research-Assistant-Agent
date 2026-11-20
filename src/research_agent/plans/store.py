@@ -5,11 +5,13 @@ import secrets
 import threading
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
 
 log = logging.getLogger(__name__)
 _LOCK = threading.RLock()
+ExperimentOutcome = Literal["supported", "refuted", "inconclusive", "invalid", "failed"]
 
 
 class Unset:
@@ -79,6 +81,26 @@ class PlanStore:
             target.status = status
             if not isinstance(note, Unset):
                 target.note = note
+            plan.updated_at = datetime.now().isoformat(timespec="seconds")
+            self.save(plan)
+            return plan
+
+    def set_experiment(
+        self,
+        plan_id: str,
+        direction_id: str,
+        experiment_id: str,
+        verdict: ExperimentOutcome,
+    ) -> ResearchPlan:
+        with _LOCK:
+            plan = self.get(plan_id)
+            if plan is None:
+                raise KeyError(plan_id)
+            target = next((d for d in plan.directions if d.id == direction_id), None)
+            if target is None:
+                raise KeyError(direction_id)
+            target.experiment_id = experiment_id
+            target.experiment_verdict = verdict
             plan.updated_at = datetime.now().isoformat(timespec="seconds")
             self.save(plan)
             return plan
