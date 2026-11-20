@@ -191,6 +191,8 @@ def run_experiment(
     launcher: Launcher | None = None,
     on_step: Callable[[Step], None] | None = None,
     run_id: str | None = None,
+    experiment_id: str | None = None,
+    backend: str | None = None,
 ) -> tuple[ExperimentRecord, Path]:
     assert settings.plans_dir is not None
     plan_store = PlanStore(settings.plans_dir)
@@ -215,7 +217,7 @@ def run_experiment(
         settings,
     )
     try:
-        record = runner.run(plan, direction, recorder)
+        record = runner.run(plan, direction, recorder, experiment_id, backend)
     except BaseException:
         recorder.save(settings.runs_dir)  # keep the partial trace of a failed run
         raise
@@ -223,10 +225,16 @@ def run_experiment(
     return record, path
 
 
+def experiments_ready(settings: Settings) -> bool:
+    mnist = settings.mnist_path
+    python = settings.experiments_dir / ".venv" / "bin" / "python"
+    return python.exists() and mnist is not None and mnist.exists()
+
+
 def _real_launcher(settings: Settings) -> Launcher:
     python = settings.experiments_dir / ".venv" / "bin" / "python"
     mnist = settings.mnist_path
-    if not python.exists() or mnist is None or not mnist.exists():
+    if not experiments_ready(settings) or mnist is None:
         raise RuntimeError("experiment environment not set up")
     return SandboxExecLauncher(python, HARNESS_ROOT, mnist)
 

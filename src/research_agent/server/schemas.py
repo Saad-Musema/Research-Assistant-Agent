@@ -5,6 +5,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from research_agent.crew.messages import Brief
 from research_agent.crew.plan_messages import DirectionStatus
 from research_agent.eval.runner import EvalReport
+from research_agent.experiments.spec import (
+    Backend,
+    ExperimentRecord,
+    ExperimentStatus,
+    ExperimentVerdict,
+)
 from research_agent.trace.recorder import Run
 
 
@@ -53,8 +59,33 @@ class Health(BaseModel):
     chunks: int
     replay: bool
     active_run_id: str | None = None
-    active_kind: Literal["ask", "plan"] | None = None
+    active_kind: Literal["ask", "plan", "experiment"] | None = None
     active_plan_id: str | None = None
+    active_experiment_id: str | None = None
+    experiments_ready: bool = False
+
+
+class ExperimentRequest(BaseModel):
+    backend: Backend | None = None
+
+
+class ExperimentResponse(BaseModel):
+    run_id: str
+    experiment_id: str
+
+
+class ExperimentSummary(BaseModel):
+    experiment_id: str
+    plan_id: str
+    direction_id: str
+    status: ExperimentStatus
+    verdict: ExperimentVerdict | None
+    created_at: str
+
+
+class ExperimentDetail(ExperimentRecord):
+    code: dict[str, str] = Field(default_factory=dict)
+    log_tail: str | None = None
 
 
 class RunSummary(BaseModel):
@@ -63,7 +94,7 @@ class RunSummary(BaseModel):
     created_at: str
     status: Literal["supported", "partial", "refused"] | None
     totals: dict[str, float]
-    kind: Literal["ask", "plan"] = "ask"
+    kind: Literal["ask", "plan", "experiment"] = "ask"
 
 
 class RunDetail(BaseModel):

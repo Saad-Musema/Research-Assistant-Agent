@@ -62,6 +62,7 @@ class _State:
     direction: Direction
     regions: dict[str, str] = field(default_factory=dict)
     smoke_seconds: dict[str, float] = field(default_factory=dict)
+    backend_hint: str | None = None
 
 
 def _now() -> str:
@@ -128,7 +129,12 @@ class ExperimentRunner:
         self.settings = settings
 
     def run(
-        self, plan: ResearchPlan, direction: Direction, recorder: RunRecorder
+        self,
+        plan: ResearchPlan,
+        direction: Direction,
+        recorder: RunRecorder,
+        experiment_id: str | None = None,
+        backend: str | None = None,
     ) -> ExperimentRecord:
         if direction.status != "approved":
             raise ValueError(f"direction {direction.id} is {direction.status}, not approved")
@@ -136,7 +142,7 @@ class ExperimentRunner:
         temp = self.settings.temperature
         now = _now()
         record = ExperimentRecord(
-            experiment_id=new_experiment_id(), plan_id=plan.plan_id, direction_id=direction.id,
+            experiment_id=experiment_id or new_experiment_id(), plan_id=plan.plan_id, direction_id=direction.id,
             spec=_placeholder_spec(), code_hash="", lock_hash=self._lock_hash(),
             status="writing", run_id=recorder.run_id, created_at=now, updated_at=now,
         )  # fmt: skip
@@ -145,6 +151,7 @@ class ExperimentRunner:
             record, exp_dir, recorder, budget,
             Experimenter(self.llm, recorder, budget, temp),
             ResultsCritic(self.llm, recorder, budget, temp), direction,
+            backend_hint=backend,
         )  # fmt: skip
         try:
             self._execute(st)
@@ -169,7 +176,7 @@ class ExperimentRunner:
         with rcd.span(
             "handoff", "experimenter", {"task": "spec", "direction": st.direction.id}
         ) as h:
-            rec.spec = st.experimenter.spec_for(st.direction, None)
+            rec.spec = st.experimenter.spec_for(st.direction, st.backend_hint)
             h.output = rec.spec
         self._save(st)
         with rcd.span("handoff", "experimenter", {"task": "write_regions"}) as h:
