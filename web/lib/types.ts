@@ -239,7 +239,7 @@ export interface Health {
 export interface DocMeta {
   doc_id: string;
   title: string;
-  origin: "file" | "arxiv";
+  origin: "file" | "arxiv" | "experiment";
   path: string | null;
   authors: string[];
   year: number | null;
@@ -325,6 +325,78 @@ export interface Novelty {
   verified?: boolean;
 }
 
+export type ExperimentVerdict = "supported" | "refuted" | "inconclusive";
+export type ExperimentStatus =
+  | "queued"
+  | "writing"
+  | "smoke"
+  | "fixing"
+  | "running"
+  | "judging"
+  | "done"
+  | "failed"
+  | "invalid";
+
+export interface Condition {
+  name: string;
+  params: Record<string, number | string | boolean>;
+  is_baseline: boolean;
+}
+
+export interface ExperimentSpec {
+  backend: "fabricpc" | "torch";
+  benchmark: "split_mnist" | "permuted_mnist";
+  n_tasks: number;
+  epochs_per_task: number;
+  batch_size: number;
+  conditions: Condition[];
+  primary_metric: "acc" | "bwt" | "forgetting";
+  expected_direction: "higher" | "lower";
+  rationale: string;
+}
+
+export interface RunResultOut {
+  condition: string;
+  seed: number;
+  acc_matrix: number[][];
+  acc: number | null;
+  bwt: number | null;
+  forgetting: number | null;
+  params: number | null;
+  seconds: number | null;
+  task1_acc_after_task1: number | null;
+  check_failures: string[];
+}
+
+export interface ConditionSummary {
+  name: string;
+  mean: number;
+  std: number;
+  n: number;
+  diff_vs_baseline: number | null;
+  clear: boolean | null;
+}
+
+export interface ExperimentRecord {
+  experiment_id: string;
+  plan_id: string;
+  direction_id: string;
+  spec: ExperimentSpec;
+  code_hash: string;
+  lock_hash: string;
+  status: ExperimentStatus;
+  reason: string | null;
+  fix_attempts: number;
+  results: RunResultOut[];
+  summary: ConditionSummary[];
+  verdict: ExperimentVerdict | null;
+  verdict_text: string | null;
+  code_matches_hypothesis: boolean | null;
+  run_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Direction {
   id: string;
   title: string;
@@ -341,6 +413,8 @@ export interface Direction {
   prior_work: PriorWork[];
   status: DirectionStatus;
   note: string | null;
+  experiment_id?: string | null;
+  experiment_verdict?: ExperimentVerdict | null;
 }
 
 export interface ResearchPlan {

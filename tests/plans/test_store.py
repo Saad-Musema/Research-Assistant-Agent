@@ -147,3 +147,17 @@ def test_update_direction_keeps_note_unless_given(tmp_path: Path) -> None:
     assert {d.id: d for d in out.directions}["d2"].note == "keep me"
     out = store.update_direction("p", "d2", "approved", None)
     assert {d.id: d for d in out.directions}["d2"].note is None
+
+
+def test_old_plan_without_experiment_fields_loads(tmp_path: Path) -> None:
+    store = PlanStore(tmp_path)
+    path = store.save(_plan("plan-old"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for d in data["directions"]:
+        d.pop("experiment_id", None)
+        d.pop("experiment_verdict", None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = store.get("plan-old")
+    assert loaded is not None
+    assert loaded.directions[0].experiment_id is None
+    assert loaded.directions[0].experiment_verdict is None

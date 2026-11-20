@@ -29,3 +29,10 @@ def test_store_reingest_replaces(tmp_path: Path) -> None:
     store.add_document(_meta(), _chunks())
     store.add_document(_meta(), _chunks())
     assert store.count_chunks() == 4
+
+
+def test_docmeta_experiment_origin_roundtrips_through_chunk_store(tmp_path: Path) -> None:
+    store = ChunkStore(tmp_path / "c.db")
+    meta = DocMeta("exp-1", "Experiment 1", "experiment", None)
+    store.add_document(meta, [Chunk("exp-1:0", "exp-1", 0, "text", None, None)])
+    assert store.get_doc("exp-1") == meta
