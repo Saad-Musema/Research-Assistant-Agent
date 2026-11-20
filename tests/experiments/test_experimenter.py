@@ -129,6 +129,24 @@ def test_cheatsheet_examples_match_skeletons_and_pass_static_check() -> None:
     assert static_check(prompts.TORCH_REPLAY_TRAIN, "torch") == []
     sheet = prompts.CHEATSHEETS["fabricpc"]
     assert "getattr" in sheet and "learner.state" in sheet and "1,000,000" in sheet
+    assert "underscore" in sheet and "tb_frame" in sheet
+
+
+def test_skeletons_keep_os_and_sys_out_of_region_scope() -> None:
+    import ast
+
+    for backend in ("torch", "fabricpc"):
+        tree = ast.parse(load_skeleton(backend))
+        imported = {
+            a.asname or a.name.split(".")[0]
+            for n in tree.body
+            if isinstance(n, (ast.Import, ast.ImportFrom))
+            for a in n.names
+        }
+        roots = {
+            (n.module or "").split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom)
+        }
+        assert not {"os", "sys", "importlib", "builtins"} & (imported | roots), backend
 
 
 def test_shrink_reduces_work_deterministically() -> None:

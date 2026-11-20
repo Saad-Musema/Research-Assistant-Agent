@@ -20,6 +20,52 @@ BLOCKED = [
     "x = d.__dict__",
     "from . import sibling",
     "import socket",
+    # frame walks to the caller's locals and globals
+    "try:\n    raise ValueError\nexcept ValueError as e:\n    f = e.__traceback__.tb_frame",
+    "def g(tb):\n    return tb.tb_frame.f_back.f_locals",
+    "def g(f):\n    return f.f_globals",
+    "def g(gen):\n    return gen.gi_frame",
+    "def g(c):\n    return c.cr_frame",
+    "def g(c):\n    return c.ag_frame",
+    # private and dunder names
+    "x = learner._forward",
+    "_secret = 1",
+    "def _helper():\n    pass",
+    "x = __name__",
+    # annotation and type-system evaluation
+    "import typing\nx = typing.get_type_hints(f)",
+    "from typing import get_type_hints",
+    "import typing\nx = typing.ForwardRef('a')",
+    "def f(x: \"__import__('os')\") -> None:\n    pass",
+    "def f(x) -> 'int':\n    pass",
+    "y: 'int' = 1",
+    "x = type(()).mro()",
+    # native and file access
+    "x = np.ctypeslib.ctypes",
+    "x = np.load('/data/mnist.npz')['y_test']",
+    "np.save('f.npy', x)",
+    "x.tofile('numpy.py')",
+    "x = np.fromfile('f')",
+    "x = np.memmap('f')",
+    "np.savez('f', x=x)",
+    "x = np.loadtxt('f')",
+    "x = np.genfromtxt('f')",
+    "x = np.frombuffer(b'x')",
+    "torch.save(x, 'f')",
+    "x = torch.load('f', weights_only=False)",
+    "import torch.utils.cpp_extension",
+    "import torch.multiprocessing",
+    "x = torch.os",
+    "x = torch.sys",
+    "x = builtins",
+    "raise SystemExit(0)",
+    "class E(BaseException):\n    pass",
+    # monkeypatching shared modules
+    "np.mean = lambda *a, **k: 0.0",
+    "import numpy\nnumpy.isfinite = None",
+    "torch.nn.functional.cross_entropy = None",
+    "del np.asarray",
+    "np.random.seed += 1",
 ]
 
 
@@ -49,6 +95,20 @@ def test_static_check_allows_backend_code() -> None:
     )
     assert static_check(torch_src, "torch") == []
     assert static_check(fab_src, "fabricpc") == []
+
+
+def test_static_check_allows_honest_state_and_throwaway_names() -> None:
+    src = (
+        "def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:\n"
+        "    learner.state['fisher'] = np.zeros(3)\n"
+        "    learner.state.setdefault('stored', []).append(task_id)\n"
+        "    learner.net.weight = None\n"
+        "    for _ in range(2):\n"
+        "        print(task_id)\n"
+        "    sd = learner.net.state_dict()\n"
+        "    learner.net.load_state_dict(sd)\n"
+    )
+    assert static_check(src, "torch") == []
 
 
 def test_syntax_error_reported() -> None:

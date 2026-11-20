@@ -1,10 +1,9 @@
-"""FabricPC (predictive coding, JAX) learner skeleton. Only the two AGENT regions may be changed."""
+"""FabricPC (predictive coding, JAX) learner skeleton. Only the two AGENT regions may be changed.
+
+The runner sets JAX_PLATFORMS=cpu; os and sys stay out of this module so regions cannot reach them."""
 
 import math  # noqa: F401
-import os
 from typing import Any
-
-os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 import jax
 import jax.numpy as jnp
@@ -50,7 +49,7 @@ def build_optimizer(condition: dict[str, Any]) -> Any:
 
 
 # --- AGENT: train_task ---
-def train_epoch(learner: "FabricLearner", task_id: int, x: np.ndarray, y: np.ndarray) -> None:
+def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     """One pass over shuffled (x, y). Extra state may be kept in learner.state."""
     bs = learner.batch_size
     loader = [{"x": x[i : i + bs], "y": y[i : i + bs]} for i in range(0, len(x), bs)]

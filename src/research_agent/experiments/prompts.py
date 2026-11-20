@@ -13,7 +13,7 @@ def build_optimizer(condition: dict[str, Any], net: nn.Module) -> torch.optim.Op
 '''
 
 TORCH_REGION_TRAIN = '''\
-def train_epoch(learner: "TorchLearner", task_id: int, x: np.ndarray, y: np.ndarray) -> None:
+def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     """One pass over shuffled (x, y). Extra state may be kept in learner.state."""
     for i in range(0, len(x), learner.batch_size):
         bx = torch.from_numpy(x[i : i + learner.batch_size])
@@ -24,7 +24,7 @@ def train_epoch(learner: "TorchLearner", task_id: int, x: np.ndarray, y: np.ndar
 '''
 
 TORCH_REPLAY_TRAIN = '''\
-def train_epoch(learner: "TorchLearner", task_id: int, x: np.ndarray, y: np.ndarray) -> None:
+def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     p = learner.condition.get("params", {})
     mem_size = int(p.get("memory", 200))
     buf = learner.state.setdefault("buffer", {"x": [], "y": []})
@@ -71,7 +71,7 @@ def build_optimizer(condition: dict[str, Any]) -> Any:
 '''
 
 FABRIC_REGION_TRAIN = '''\
-def train_epoch(learner: "FabricLearner", task_id: int, x: np.ndarray, y: np.ndarray) -> None:
+def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     """One pass over shuffled (x, y). Extra state may be kept in learner.state."""
     bs = learner.batch_size
     loader = [{"x": x[i : i + bs], "y": y[i : i + bs]} for i in range(0, len(x), bs)]
@@ -87,12 +87,19 @@ Rules that apply to both backends:
 - You write exactly two code regions; everything else (data, task order, evaluation, metrics,
   the learner class) is fixed and restored from a template. Do not write imports, the markers,
   or any code outside the two regions: the template's imports (listed above) are already in scope.
-- Do not use these names or attributes; the static check rejects them and costs a fix attempt:
-  getattr, setattr, delattr, vars, globals, locals, open, input, eval, exec, compile, __import__,
-  importlib, os, sys, subprocess, and dunder attributes such as __dict__ or __class__.
+- The static check rejects the following, and each rejection costs a fix attempt:
+  any name or attribute starting with an underscore (a bare `_` loop variable is fine);
+  getattr, setattr, delattr, vars, globals, locals, open, input, eval, exec, compile, importlib,
+  builtins, os, sys, subprocess, ctypes, SystemExit, BaseException; frame and traceback
+  attributes (tb_frame, f_back, f_locals, f_globals, gi_frame, ...); file I/O such as load, save,
+  savez, tofile, fromfile, frombuffer, memmap, loadtxt; get_type_hints, ForwardRef, mro; string
+  (quoted) type annotations; and assigning to attributes of modules (np.mean = ...).
   Read hyperparameters with condition.get("params", {}).get("name", default); keep state in
   learner.state (a plain dict), not in globals.
-- Keep the whole learner at or under 1,000,000 parameters (the harness marks larger models invalid).
+- Keep the whole learner at or under 1,000,000 parameters (the harness marks larger models
+  invalid). Arrays and tensors kept in learner.state, including replay buffers, count too.
+- Your code runs in a separate sandboxed process that never sees test labels; evaluation and
+  metrics are computed outside it. predict receives a fresh copy of the test inputs each call.
 - Train only on the (x, y) passed to train_epoch (one task's shuffled training data; x float32
   of shape (n, 784) in [0, 1], y integer class labels of shape (n,)). Never load data, touch test
   data, or look at other tasks' data. Split MNIST is task-incremental with a shared 2-way head
