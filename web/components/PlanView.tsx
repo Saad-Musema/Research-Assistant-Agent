@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { setDirectionStatus } from "@/lib/api";
+import { ApiError, getHealth, runExperiment, setDirectionStatus } from "@/lib/api";
 import { DocsProvider } from "@/lib/docs";
 import { fmtMs, fmtTokens } from "@/lib/format";
+import { useFetch } from "@/lib/hooks";
 import { planReferences, statusCounts } from "@/lib/plan-model";
 import { derivePlanStages, groupTasks, runMetrics } from "@/lib/run-model";
 import type { Direction, DirectionStatus, ResearchPlan, Step } from "@/lib/types";
@@ -95,7 +97,10 @@ export default function PlanView({
   const [filter, setFilter] = useState<Filter>("all");
   const [edit, setEdit] = useState<{ base: ResearchPlan; value: ResearchPlan } | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const [starting, setStarting] = useState<string | null>(null);
   const toast = useToast();
+  const router = useRouter();
+  const health = useFetch(getHealth, String(live));
 
   const view = useMemo(() => groupTasks(steps), [steps]);
   const progress = useMemo(() => derivePlanStages(steps, live), [steps, live]);
@@ -139,6 +144,33 @@ export default function PlanView({
         n.delete(d.id);
         return n;
       });
+    }
+  }
+
+  const h = health.data;
+  const blocked =
+    h?.experiments_ready === false
+      ? "The experiment environment is not set up. Run ra experiments-setup first."
+      : h?.active_run_id
+        ? "Another run is in progress. Try again when it finishes."
+        : null;
+
+  async function startExperiment(d: Direction) {
+    if (!plan) return;
+    setStarting(d.id);
+    try {
+      const { run_id, experiment_id } = await runExperiment(plan.plan_id, d.id);
+      router.push(`/experiments/${encodeURIComponent(experiment_id)}?run=${encodeURIComponent(run_id)}`);
+    } catch (e) {
+      toast.show(
+        e instanceof ApiError && e.status === 409
+          ? "Another run is in progress. Try again when it finishes."
+          : e instanceof Error
+            ? e.message
+            : "Could not start the experiment",
+      );
+      setStarting(null);
+      health.reload();
     }
   }
 
@@ -277,6 +309,8 @@ export default function PlanView({
                       evidenceList={plan.evidence}
                       pending={pending.has(d.id)}
                       onChange={(patch) => void change(d, patch)}
+                      runState={{ blocked: live ? "The plan is still being drafted." : blocked, starting: starting === d.id }}
+                      onRunExperiment={() => void startExperiment(d)}
                     />
                   ))}
                 </div>

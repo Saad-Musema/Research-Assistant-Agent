@@ -1,6 +1,9 @@
 import type {
   Brief,
   EvalReport,
+  ExperimentDetail,
+  ExperimentListItem,
+  ExperimentRecord,
   Health,
   IngestReport,
   DirectionStatus,
@@ -62,6 +65,7 @@ const fx = {
   library: async () => (await import("../fixtures/library")).default,
   eval: async () => (await import("../fixtures/eval-latest")).default,
   plan: async () => await import("../fixtures/plan"),
+  experiment: async () => await import("../fixtures/experiment"),
 };
 
 // Fixture plans live in memory so approve/reject works in demo mode.
@@ -84,8 +88,10 @@ export async function listRuns(): Promise<RunSummary[]> {
 export async function getRun(runId: string): Promise<RunDetail> {
   if (USE_FIXTURES) {
     const found = (await fx.details()).find((d) => d.run.run_id === runId);
-    if (!found) throw new ApiError(404, "run not found");
-    return found;
+    if (found) return found;
+    const exp = (await fx.experiment()).experimentRuns.find((r) => r.run.run_id === runId);
+    if (!exp) throw new ApiError(404, "run not found");
+    return { run: exp.run, brief: null, running: false };
   }
   return request<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`);
 }
@@ -211,6 +217,40 @@ export function planExportUrl(planId: string, format: PlanExportFormat): string 
   return `${API_URL}/api/plans/${encodeURIComponent(planId)}/export?format=${format}`;
 }
 
+export async function listExperiments(): Promise<ExperimentListItem[]> {
+  if (USE_FIXTURES) return (await fx.experiment()).experimentList;
+  return request<ExperimentListItem[]>("/api/experiments");
+}
+
+export async function getExperiment(experimentId: string): Promise<ExperimentDetail> {
+  if (USE_FIXTURES) {
+    const found = (await fx.experiment()).experiments.find((e) => e.experiment_id === experimentId);
+    if (!found) throw new ApiError(404, "experiment not found");
+    return structuredClone(found);
+  }
+  return request<ExperimentDetail>(`/api/experiments/${encodeURIComponent(experimentId)}`);
+}
+
+export async function runExperiment(
+  planId: string,
+  directionId: string,
+  backend?: "fabricpc" | "torch",
+): Promise<{ run_id: string; experiment_id: string }> {
+  if (USE_FIXTURES) {
+    await sleep(150);
+    const { supportedExperiment } = await fx.experiment();
+    return { run_id: supportedExperiment.run_id, experiment_id: supportedExperiment.experiment_id };
+  }
+  return request<{ run_id: string; experiment_id: string }>(
+    `/api/plans/${encodeURIComponent(planId)}/directions/${encodeURIComponent(directionId)}/experiment`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(backend ? { backend } : {}),
+    },
+  );
+}
+
 export async function getLibrary(): Promise<{ docs: LibraryDoc[] }> {
   if (USE_FIXTURES) return fx.library();
   return request<{ docs: LibraryDoc[] }>("/api/library");
@@ -287,6 +327,10 @@ export function subscribeRun(runId: string, h: StreamHandlers): () => void {
     const plan = parse(e as MessageEvent) as ResearchPlan | null;
     if (plan) h.onPlan?.(plan);
   });
+  es.addEventListener("experiment", (e) => {
+    const record = parse(e as MessageEvent) as ExperimentRecord | null;
+    if (record) h.onExperiment?.(record);
+  });
   es.addEventListener("done", () => {
     finish();
     h.onDone?.();
@@ -337,7 +381,8 @@ function mockStream(runId: string, h: StreamHandlers): () => void {
     };
     timer = setTimeout(tick, 400);
   };
-  fx.plan().then(async ({ planRun }) => {
+  const replayRecorded = async () => {
+    const { planRun } = await fx.plan();
     if (stopped) return;
     if (runId === planRun.run_id) {
       const plan = await fixturePlanState();
@@ -348,6 +393,12 @@ function mockStream(runId: string, h: StreamHandlers): () => void {
     if (stopped) return;
     const { run, brief } = all.find((d) => d.run.run_id === runId) ?? all[0];
     play(run.steps, () => brief && h.onBrief?.(brief));
+  };
+  void fx.experiment().then(({ experimentRuns }) => {
+    if (stopped) return;
+    const rec = experimentRuns.find((r) => r.run.run_id === runId);
+    if (rec) play(rec.run.steps, () => h.onExperiment?.(structuredClone(rec.record)));
+    else void replayRecorded();
   });
   return () => {
     stopped = true;

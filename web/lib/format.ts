@@ -137,13 +137,15 @@ export function describeStep(s: Step): StepLabel {
       };
     }
     case "final":
-      return "directions" in s.output
-        ? {
-            title: "Final",
-            detail: `${s.output.directions.length} research directions`,
-            tags: [],
-          }
-        : { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
+      if ("directions" in s.output)
+        return { title: "Final", detail: `${s.output.directions.length} research directions`, tags: [] };
+      if ("experiment_id" in s.output)
+        return {
+          title: "Final",
+          detail: `experiment ${s.output.status}${s.output.verdict ? `, ${s.output.verdict}` : ""}`,
+          tags: [],
+        };
+      return { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
     case "error":
       return {
         title: "Error",

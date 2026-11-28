@@ -1,14 +1,23 @@
 "use client";
 
-import { useRef, useState } from "react";
+import Link from "next/link";
+import { useId, useRef, useState } from "react";
+import { verdictView } from "@/lib/experiment-model";
 import { noveltyView } from "@/lib/plan-model";
 import type { Direction, DirectionStatus, Evidence } from "@/lib/types";
 import CitationChip from "./CitationChip";
 import NoveltyBadge from "./NoveltyBadge";
+import VerdictBadge from "./VerdictBadge";
 
 export interface DirectionPatch {
   status?: DirectionStatus;
   note?: string;
+}
+
+export interface ExperimentRunState {
+  /** Why running is unavailable right now; null when it can be started. */
+  blocked: string | null;
+  starting: boolean;
 }
 
 const STATUS_PILL: Record<DirectionStatus, { label: string; cls: string }> = {
@@ -64,6 +73,8 @@ export default function DirectionCard({
   evidenceList,
   pending,
   onChange,
+  runState,
+  onRunExperiment,
 }: {
   direction: Direction;
   index: number;
@@ -72,7 +83,10 @@ export default function DirectionCard({
   evidenceList: Evidence[];
   pending: boolean;
   onChange: (patch: DirectionPatch) => void;
+  runState?: ExperimentRunState;
+  onRunExperiment?: () => void;
 }) {
+  const tipId = useId();
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const rejected = d.status === "rejected";
@@ -180,6 +194,23 @@ export default function DirectionCard({
           </div>
         )}
 
+        {d.experiment_id && (
+          <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5">
+            <h4 className="eyebrow">Experiment</h4>
+            {d.experiment_verdict ? (
+              <VerdictBadge view={verdictView({ status: "done", verdict: d.experiment_verdict, reason: null })} compact />
+            ) : (
+              <span className="text-xs text-muted">No verdict</span>
+            )}
+            <Link
+              href={`/experiments/${encodeURIComponent(d.experiment_id)}`}
+              className="ml-auto text-[13px] font-medium text-accent hover:underline"
+            >
+              {d.experiment_verdict ? "See the numbers" : "See why"} <span aria-hidden>&rarr;</span>
+            </Link>
+          </div>
+        )}
+
         <footer className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4 print:hidden">
           <button
             type="button"
@@ -205,6 +236,43 @@ export default function DirectionCard({
             <span aria-hidden>✗</span>
             {rejected ? "Rejected" : "Reject"}
           </button>
+          {d.status === "approved" && runState && onRunExperiment && (
+            <span className="group relative inline-flex">
+              <button
+                type="button"
+                aria-disabled={runState.blocked !== null || runState.starting}
+                aria-describedby={runState.blocked ? tipId : undefined}
+                onClick={() => {
+                  if (!runState.blocked && !runState.starting) onRunExperiment();
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors ${
+                  runState.blocked || runState.starting
+                    ? "cursor-not-allowed border-line text-muted opacity-60"
+                    : "border-accent/50 text-accent hover:bg-accent/10"
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
+                  <path
+                    d="M5.5 1.8h3M6 1.8v4L2.6 11.2a.9.9 0 00.8 1.3h7.2a.9.9 0 00.8-1.3L8 5.8v-4"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {runState.starting ? "Starting…" : d.experiment_id ? "Run again" : "Run experiment"}
+              </button>
+              {runState.blocked && (
+                <span
+                  id={tipId}
+                  role="tooltip"
+                  className="pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-64 rounded-lg border border-line bg-surface p-2.5 text-xs leading-relaxed text-foreground shadow-lg group-focus-within:block group-hover:block"
+                >
+                  {runState.blocked}
+                </span>
+              )}
+            </span>
+          )}
           <label className="sr-only" htmlFor={`note-${d.id}`}>
             Note for {d.title}
           </label>
