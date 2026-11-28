@@ -27,9 +27,9 @@ def bwt(r: Matrix) -> float:
 
 
 def forgetting(r: Matrix) -> float:
-    """Mean over j<T of max_{l<T} R[l][j] - R[T][j]."""
+    """Mean over j<T of max_{j<=l<T} R[l][j] - R[T][j]; rows l<j were never evaluated on task j."""
     a = _arr(r)
     t = len(a)
     if t < 2:
         return 0.0
-    return float(np.mean([a[: t - 1, j].max() - a[-1][j] for j in range(t - 1)]))
+    return float(np.mean([a[j : t - 1, j].max() - a[-1][j] for j in range(t - 1)]))

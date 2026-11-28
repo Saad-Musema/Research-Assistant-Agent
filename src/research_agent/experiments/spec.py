@@ -1,6 +1,6 @@
 from typing import Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Backend = Literal["fabricpc", "torch"]
 Benchmark = Literal["split_mnist", "permuted_mnist"]
@@ -11,10 +11,29 @@ ExperimentStatus = Literal[
 ExperimentVerdict = Literal["supported", "refuted", "inconclusive"]
 
 
+MAX_PARAM_ABS = 10_000_000
+MAX_PARAM_STR = 200
+
+
 class Condition(BaseModel):
-    name: str
-    params: dict[str, float | int | str | bool] = Field(default_factory=dict)
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
+    params: dict[str, float | int | str | bool] = Field(default_factory=dict, max_length=32)
     is_baseline: bool = False
+
+    @field_validator("params")
+    @classmethod
+    def _bound_params(
+        cls, v: dict[str, float | int | str | bool]
+    ) -> dict[str, float | int | str | bool]:
+        # values reach the learner before any parameter cap, so bound them here
+        for key, val in v.items():
+            if len(key) > 64:
+                raise ValueError(f"param name {key[:20]!r}... is too long")
+            if isinstance(val, str) and len(val) > MAX_PARAM_STR:
+                raise ValueError(f"param {key!r} is longer than {MAX_PARAM_STR} characters")
+            if not isinstance(val, (str, bool)) and abs(val) > MAX_PARAM_ABS:
+                raise ValueError(f"param {key!r} exceeds {MAX_PARAM_ABS} in magnitude")
+        return v
 
 
 class ExperimentSpec(BaseModel):
@@ -26,7 +45,7 @@ class ExperimentSpec(BaseModel):
     conditions: list[Condition] = Field(min_length=2, max_length=4)
     primary_metric: Metric
     expected_direction: Literal["higher", "lower"]
-    rationale: str
+    rationale: str = Field(max_length=4000)
 
     @model_validator(mode="after")
     def _check_limits(self) -> Self:
@@ -44,7 +63,8 @@ class ExperimentSpec(BaseModel):
 class RunResultOut(BaseModel):
     condition: str
     seed: int
-    acc_matrix: list[list[float]] = Field(default_factory=list)
+    # None marks cells that were not evaluated or not finite
+    acc_matrix: list[list[float | None]] = Field(default_factory=list)
     acc: float | None = None
     bwt: float | None = None
     forgetting: float | None = None

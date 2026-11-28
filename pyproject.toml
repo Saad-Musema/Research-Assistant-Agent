@@ -41,7 +41,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/research_agent"]
+packages = ["src/research_agent", "experiments_harness/src/experiments_harness"]
 
 [tool.ruff]
 line-length = 100
@@ -49,6 +49,7 @@ line-length = 100
 [tool.mypy]
 strict = false
 disallow_untyped_defs = true
+mypy_path = "src:experiments_harness/src"
 
 [[tool.mypy.overrides]]
 module = ["rank_bm25", "arxiv"]
@@ -56,7 +57,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "experiments_harness/src"]
 addopts = "-m 'not slow'"
 markers = ["slow: needs the experiment env and the real sandbox (macOS); deselect with -m 'not slow'"]
 filterwarnings = [

@@ -24,7 +24,7 @@ def build_optimizer(condition: dict[str, Any], net: nn.Module) -> torch.optim.Op
 
 
 # --- AGENT: train_task ---
-def train_epoch(learner: "TorchLearner", task_id: int, x: np.ndarray, y: np.ndarray) -> None:
+def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     """One pass over shuffled (x, y). Extra state may be kept in learner.state."""
     for i in range(0, len(x), learner.batch_size):
         bx = torch.from_numpy(x[i : i + learner.batch_size])

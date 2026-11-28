@@ -24,3 +24,10 @@ def test_nan_propagates():
     assert np.isnan(metrics.acc(r))
     assert np.isnan(metrics.bwt(r))
     assert np.isnan(metrics.forgetting(r))
+
+
+def test_forgetting_ignores_unevaluated_upper_triangle():
+    r = np.array(R, dtype=float)
+    r[0][1] = r[0][2] = r[1][2] = np.nan
+    assert metrics.forgetting(r) == pytest.approx(0.225)
+    assert metrics.bwt(r) == pytest.approx(-0.225)
