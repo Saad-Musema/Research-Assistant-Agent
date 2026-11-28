@@ -65,9 +65,9 @@ export default function RunsPage() {
                   >
                     <td className="max-w-md px-5 py-3.5">
                       <Link href={href} className="line-clamp-2 font-medium leading-snug hover:text-accent">
-                        {r.kind === "plan" && (
+                        {(r.kind === "plan" || r.kind === "experiment") && (
                           <span className="mr-2 rounded bg-surface-2 px-1.5 py-px align-middle text-[11px] font-medium text-muted">
-                            plan
+                            {r.kind}
                           </span>
                         )}
                         {r.question}

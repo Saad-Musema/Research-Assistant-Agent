@@ -24,7 +24,7 @@ class Analyst:
     def compare(
         self, question: str, evidence: EvidenceStore, priority: list[str] | None = None
     ) -> list[ComparisonRow]:
-        shown = evidence.render(total_chars=PROMPT_EVIDENCE_CHARS, first=priority)
+        shown = evidence.render(total_chars=PROMPT_EVIDENCE_CHARS, first=priority, query=question)
         messages = [
             Message(role="system", content=ANALYST_PROMPT),
             Message(role="user", content=f"Question: {question}\n\nEvidence:\n{shown}"),

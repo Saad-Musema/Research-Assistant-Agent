@@ -14,6 +14,9 @@ export const AGENT_STYLE: Record<
   critic: { label: "Critic", role: "Checks every claim against its passage", dot: "bg-critic", text: "text-critic" },
   strategist: { label: "Strategist", role: "Proposes falsifiable research directions", dot: "bg-strategist", text: "text-strategist" },
   novelty: { label: "Novelty critic", role: "Checks each direction against prior work", dot: "bg-novelty", text: "text-novelty" },
+  experimenter: { label: "Experimenter", role: "Writes the model and training code", dot: "bg-experimenter", text: "text-experimenter" },
+  sandbox: { label: "Sandbox", role: "Checks and runs the code in isolation", dot: "bg-sandbox", text: "text-sandbox" },
+  results_critic: { label: "Results critic", role: "Judges the numbers against the hypothesis", dot: "bg-results-critic", text: "text-results-critic" },
 };
 
 /** Roles shown in the "How it works" strip. */

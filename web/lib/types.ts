@@ -136,6 +136,8 @@ export type CritiqueStep = StepBase & {
   output: Critique;
 };
 export type FinalStep = StepBase & { kind: "final"; input: string; output: Brief };
+/** The last step of an experiment run carries the finished record. */
+export type ExperimentFinalStep = StepBase & { kind: "final"; input: string; output: ExperimentRecord };
 /** The last step of a plan run carries the whole plan. */
 export type PlanFinalStep = StepBase & { kind: "final"; input: string; output: ResearchPlan };
 export type ErrorStep = StepBase & {
@@ -152,6 +154,7 @@ export type Step =
   | CritiqueStep
   | FinalStep
   | PlanFinalStep
+  | ExperimentFinalStep
   | ErrorStep;
 
 export interface RunTotals {
@@ -215,7 +218,7 @@ export interface RunSummary {
   created_at: string;
   status: BriefStatus | null;
   totals: RunTotals;
-  kind?: "ask" | "plan";
+  kind?: "ask" | "plan" | "experiment";
 }
 
 export interface RunDetail {
@@ -232,8 +235,11 @@ export interface Health {
   chunks: number;
   replay: boolean;
   active_run_id: string | null;
-  active_kind?: "ask" | "plan" | null;
+  active_kind?: "ask" | "plan" | "experiment" | null;
   active_plan_id?: string | null;
+  active_experiment_id?: string | null;
+  /** False when the experiment environment (experiments/.venv, MNIST) is not set up. */
+  experiments_ready?: boolean;
 }
 
 export interface DocMeta {
@@ -301,6 +307,7 @@ export interface StreamHandlers {
   onStep?: (step: Step) => void;
   onBrief?: (brief: Brief) => void;
   onPlan?: (plan: ResearchPlan) => void;
+  onExperiment?: (record: ExperimentRecord) => void;
   onError?: (message: string) => void;
   onDone?: () => void;
 }
@@ -396,6 +403,24 @@ export interface ExperimentRecord {
   run_id: string;
   created_at: string;
   updated_at: string;
+}
+
+/** The two regions the Experimenter writes; the rest of the learner file is fixed harness code. */
+export type CodeRegion = "model" | "train_task";
+
+/** GET /api/experiments/{id}: the record plus the generated code and the end of the sandbox log. */
+export interface ExperimentDetail extends ExperimentRecord {
+  code?: Partial<Record<CodeRegion, string>> | null;
+  log_tail?: string | null;
+}
+
+export interface ExperimentListItem {
+  experiment_id: string;
+  plan_id: string;
+  direction_id: string;
+  status: ExperimentStatus;
+  verdict: ExperimentVerdict | null;
+  created_at: string;
 }
 
 export interface Direction {

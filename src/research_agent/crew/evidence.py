@@ -2,6 +2,7 @@ import re
 from typing import Literal
 
 from research_agent.arxiv_client import ArxivPaper
+from research_agent.retrieval.sparse import SparseIndex
 from research_agent.types import Chunk, DocMeta, Evidence
 
 PROMPT_EVIDENCE_CHARS = 24000
@@ -60,12 +61,19 @@ class EvidenceStore:
         max_chars: int = 1200,
         total_chars: int | None = None,
         first: list[str] | None = None,
+        query: str | None = None,
     ) -> str:
-        """Evidence as `<evidence>` blocks; `first` ids lead, and `total_chars` caps the output."""
+        """Render capped evidence, ranked by query with `first` ids breaking score ties."""
         items = self.all() if eids is None else [e for i in eids if (e := self.get(i))]
         if first:
             rank = {eid: n for n, eid in enumerate(first)}
             items = sorted(items, key=lambda e: rank.get(e.eid, len(rank)))
+        if query and items:
+            # Rank before truncation so early, unrelated searches cannot hide later discoveries.
+            index = SparseIndex()
+            index.build([e.eid for e in items], [f"{e.title}\n{e.text}" for e in items])
+            scores = dict(index.search(query, len(items)))
+            items = sorted(items, key=lambda e: -scores.get(e.eid, 0.0))
         blocks: list[str] = []
         used = 0
         for e in items:

@@ -58,6 +58,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "experiments_harness/src"]
+addopts = "-m 'not slow'"
 markers = ["slow: needs the experiment env and the real sandbox (macOS); deselect with -m 'not slow'"]
 filterwarnings = [
     "ignore:builtin type swigvarlink:DeprecationWarning",

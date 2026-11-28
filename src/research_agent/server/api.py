@@ -18,15 +18,20 @@ from research_agent.app import (
     ask,
     build_services,
     check_source_runs,
+    experiments_ready,
     fetch_arxiv_ids,
     library_counts,
     library_docs,
     load_run_bundle,
     make_plan,
+    run_experiment,
 )
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
 from research_agent.crew.plan_messages import ResearchPlan
+from research_agent.experiments.sandbox import Launcher
+from research_agent.experiments.splice import region_bodies
+from research_agent.experiments.store import ExperimentStore, new_experiment_id
 from research_agent.export import MEDIA_TYPES, ExportFormat, render_export
 from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import IngestReport, skip_reason
@@ -40,6 +45,10 @@ from research_agent.server.schemas import (
     AskResponse,
     DirectionPatch,
     EvalReportOut,
+    ExperimentDetail,
+    ExperimentRequest,
+    ExperimentResponse,
+    ExperimentSummary,
     Health,
     IngestReportOut,
     LibraryDoc,
@@ -57,6 +66,7 @@ _MAX_UPLOAD = 50 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PING_S = 15
 PlanExportFormat = Literal["md", "html"]
+_LOG_TAIL_CHARS = 4000
 REPLAY_MISS_MSG = "Not in the replay cache: rerun once with network to record it."
 
 
@@ -115,6 +125,7 @@ def create_app(
     services: Services | None = None,
     llm_factory: Callable[[], LLM] | None = None,
     replay: bool = False,
+    launcher: Launcher | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Research crew API")
     app.add_middleware(
@@ -127,7 +138,9 @@ def create_app(
     hub = RunHub()
     active: dict[str, tuple[str, str]] = {}  # run_id -> (question, created_at)
     active_plans: dict[str, str] = {}  # run_id -> plan_id, for plan runs only
+    active_experiments: dict[str, str] = {}  # run_id -> experiment_id
     plans = PlanStore(settings.plans_dir) if settings.plans_dir else None
+    experiments = ExperimentStore(settings.experiments_dir / "runs")
     run_lock = threading.Lock()
     lib_lock = threading.Lock()
     svc_lock = threading.Lock()
@@ -149,6 +162,11 @@ def create_app(
         p = settings.runs_dir / f"{run_id}.brief.json"
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
+    def active_kind(run_id: str) -> Literal["ask", "plan", "experiment"]:
+        if run_id in active_plans:
+            return "plan"
+        return "experiment" if run_id in active_experiments else "ask"
+
     @app.get("/api/health", response_model=Health)
     def health() -> Health:
         docs, chunks = library_counts(settings)
@@ -160,8 +178,10 @@ def create_app(
             chunks=chunks,
             replay=replay,
             active_run_id=run_id,
-            active_kind=None if run_id is None else ("plan" if run_id in active_plans else "ask"),
+            active_kind=None if run_id is None else active_kind(run_id),
             active_plan_id=active_plans.get(run_id) if run_id else None,
+            active_experiment_id=active_experiments.get(run_id) if run_id else None,
+            experiments_ready=experiments_ready(settings),
         )
 
     def worker(run_id: str, req: AskRequest, llm: LLM, svc: Services) -> None:
@@ -272,6 +292,119 @@ def create_app(
                 active_plans.clear()
                 run_lock.release()
 
+    def experiment_worker(
+        run_id: str,
+        experiment_id: str,
+        plan_id: str,
+        direction_id: str,
+        backend: str | None,
+        llm: LLM,
+        svc: Services,
+    ) -> None:
+        def on_step(step: Step) -> None:
+            hub.push(run_id, "step", step.model_dump(mode="json"))
+
+        try:
+            record, _ = run_experiment(
+                settings,
+                plan_id,
+                direction_id,
+                llm=llm,
+                services=svc,
+                launcher=launcher,
+                on_step=on_step,
+                run_id=run_id,
+                experiment_id=experiment_id,
+                backend=backend,
+            )
+            hub.push(run_id, "experiment", record.model_dump(mode="json"))
+        except ReplayMiss:
+            hub.push(run_id, "error", {"message": REPLAY_MISS_MSG})
+        except Exception as e:  # noqa: BLE001
+            hub.push(run_id, "error", {"message": f"{type(e).__name__}: {e}"})
+        finally:
+            active.pop(run_id, None)
+            active_experiments.pop(run_id, None)
+            run_lock.release()
+            hub.push(run_id, "done", {})
+
+    @app.post(
+        "/api/plans/{plan_id}/directions/{direction_id}/experiment",
+        status_code=202,
+        response_model=ExperimentResponse,
+    )
+    def start_experiment(
+        plan_id: str, direction_id: str, req: ExperimentRequest
+    ) -> ExperimentResponse:
+        if not run_lock.acquire(blocking=False):
+            raise HTTPException(409, "a run is in progress")
+        started = False
+        try:
+            direction = next(
+                (d for d in get_plan(plan_id).directions if d.id == direction_id), None
+            )
+            if direction is None:
+                raise HTTPException(404, "direction not found")
+            if direction.status != "approved":
+                raise HTTPException(400, f"direction is {direction.status}, not approved")
+            if launcher is None and not experiments_ready(settings):
+                raise HTTPException(400, "experiment environment not set up: run experiments-setup")
+            try:
+                llm = make()
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            svc = get_services()
+            run_id, experiment_id = _new_run_id(), new_experiment_id()
+            hub.create(run_id)
+            active[run_id] = (direction.title, datetime.now().isoformat(timespec="seconds"))
+            active_experiments[run_id] = experiment_id
+            threading.Thread(
+                target=experiment_worker,
+                args=(run_id, experiment_id, plan_id, direction_id, req.backend, llm, svc),
+                daemon=True,
+                name=f"experiment-{run_id}",
+            ).start()
+            started = True
+            return ExperimentResponse(run_id=run_id, experiment_id=experiment_id)
+        finally:
+            if not started:
+                active.clear()
+                active_experiments.clear()
+                run_lock.release()
+
+    @app.get("/api/experiments", response_model=list[ExperimentSummary])
+    def list_experiments() -> list[ExperimentSummary]:
+        return [
+            ExperimentSummary(
+                experiment_id=r.experiment_id,
+                plan_id=r.plan_id,
+                direction_id=r.direction_id,
+                status=r.status,
+                verdict=r.verdict,
+                created_at=r.created_at,
+            )
+            for r in experiments.list()
+        ]
+
+    @app.get("/api/experiments/{experiment_id}", response_model=ExperimentDetail)
+    def experiment_detail(experiment_id: str) -> ExperimentDetail:
+        record = experiments.get(experiment_id)
+        if record is None:
+            raise HTTPException(404, "experiment not found")
+        exp_dir = experiments.root / experiment_id
+        learner = exp_dir / "learner.py"
+        code = (
+            region_bodies(learner.read_text(encoding="utf-8", errors="replace"))
+            if learner.is_file()
+            else {}
+        )
+        logs = "".join(
+            p.read_text(encoding="utf-8", errors="replace") for p in sorted(exp_dir.glob("*.log"))
+        )
+        return ExperimentDetail(
+            **record.model_dump(), code=code, log_tail=logs[-_LOG_TAIL_CHARS:] or None
+        )
+
     def get_plan(plan_id: str) -> ResearchPlan:
         plan = plans.get(plan_id) if plans else None
         if plan is None:
@@ -337,6 +470,10 @@ def create_app(
         final = next((s for s in reversed(run.steps) if s.kind == "final"), None)
         if run.config.get("kind") == "plan" and final is not None:
             yield {"event": "plan", "data": json.dumps(stored_plan_output(final.output))}
+        if run.config.get("kind") == "experiment":
+            record = next((r for r in experiments.list() if r.run_id == run_id), None)
+            if record is not None:
+                yield {"event": "experiment", "data": record.model_dump_json()}
         yield {"event": "done", "data": "{}"}
 
     @app.get("/api/runs/{run_id}/events")
@@ -348,6 +485,9 @@ def create_app(
         else:
             raise HTTPException(404, "run not found")
         return EventSourceResponse(gen, ping=_PING_S)
+
+    def run_kind(kind: object) -> Literal["ask", "plan", "experiment"]:
+        return "plan" if kind == "plan" else "experiment" if kind == "experiment" else "ask"
 
     @app.get("/api/runs", response_model=list[RunSummary])
     def list_runs() -> list[RunSummary]:
@@ -367,7 +507,7 @@ def create_app(
                         created_at=raw["created_at"],
                         status=brief["status"] if brief else None,
                         totals=raw.get("totals", {}),
-                        kind="plan" if raw.get("config", {}).get("kind") == "plan" else "ask",
+                        kind=run_kind(raw.get("config", {}).get("kind")),
                     )
                 )
             except (OSError, ValueError, KeyError):
