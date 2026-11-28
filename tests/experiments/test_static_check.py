@@ -66,6 +66,38 @@ BLOCKED = [
     "torch.nn.functional.cross_entropy = None",
     "del np.asarray",
     "np.random.seed += 1",
+    # file and process primitives the denylist used to miss
+    "m = np.lib.format.open_memmap('../outputs/p.npy', mode='w+', dtype=np.float32, shape=(2,))",
+    "from numpy.lib.format import open_memmap",
+    "from numpy import lib as L",
+    "import numpy.lib.format as F",
+    "x = np.fromregex('/private/etc/hosts', 'x', 'S1')",
+    "x = np.lib.format.read_array(f)",
+    "x = np.lib.npyio",
+    "x = np.DataSource()",
+    "import torch.package",
+    "from torch import package as pk",
+    "x = torch.package.PackageImporter('f')",
+    "np.testing.rundocs()",
+    "import numpy.f2py",
+    "x = torch.utils.data.dataloader.python_multiprocessing",
+    "from torch.utils.data import dataloader as d\nx = d.python_multiprocessing",
+    "jax.debug.callback(print, 1)",
+    "x = jax.pure_callback",
+    "import torch.distributed",
+    # aliases of modules and template objects
+    "m = np\nm.mean = None",
+    "import numpy as q\nq.mean = None",
+    "from torch import nn as q\nq.Linear.forward = None",
+    "L = nn.Linear\nL.forward = None",
+    "for m in (np, torch):\n    m.mean = None",
+    "def f(m):\n    m.mean = None",
+    # monkeypatching template classes and functions
+    "TorchLearner.predict = lambda self, t, x: x",
+    "type(learner).predict = None",
+    "global build",
+    "def f():\n    global build\n    build = None",
+    "def f():\n    x = 1\n    def g():\n        nonlocal x\n        x = 2",
 ]
 
 
@@ -109,6 +141,44 @@ def test_static_check_allows_honest_state_and_throwaway_names() -> None:
         "    learner.net.load_state_dict(sd)\n"
     )
     assert static_check(src, "torch") == []
+
+
+def test_constructed_objects_may_be_configured() -> None:
+    src = (
+        "def build_optimizer(condition, net):\n"
+        "    opt = torch.optim.SGD(net.parameters(), lr=0.1)\n"
+        "    opt.defaults = {}\n"
+        "    cfg = {}\n"
+        "    return opt\n"
+    )
+    assert static_check(src, "torch") == []
+
+
+@pytest.mark.parametrize(
+    "region",
+    [
+        "build = None",
+        "def build(condition, seed, input_dim, n_classes):\n    return None",
+        "class TorchLearner:\n    pass",
+        "torch = None",
+        "np, x = None, 1",
+    ],
+)
+def test_regions_cannot_rebind_template_names(region: str) -> None:
+    from research_agent.experiments.experimenter import load_skeleton
+    from research_agent.experiments.splice import region_bodies, splice
+
+    skel = load_skeleton("torch")
+    model = region_bodies(skel)["model"] + "\n\n" + region
+    src = splice(skel, {"model": model, "train_task": region_bodies(skel)["train_task"]})
+    assert any("template name" in p for p in static_check(src, "torch")), region
+
+
+def test_default_regions_pass_with_template_context() -> None:
+    from research_agent.experiments.experimenter import load_skeleton
+
+    for backend in ("torch", "fabricpc"):
+        assert static_check(load_skeleton(backend), backend) == []  # type: ignore[arg-type]
 
 
 def test_syntax_error_reported() -> None:

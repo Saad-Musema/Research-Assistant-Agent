@@ -90,10 +90,14 @@ Rules that apply to both backends:
 - The static check rejects the following, and each rejection costs a fix attempt:
   any name or attribute starting with an underscore (a bare `_` loop variable is fine);
   getattr, setattr, delattr, vars, globals, locals, open, input, eval, exec, compile, importlib,
-  builtins, os, sys, subprocess, ctypes, SystemExit, BaseException; frame and traceback
-  attributes (tb_frame, f_back, f_locals, f_globals, gi_frame, ...); file I/O such as load, save,
-  savez, tofile, fromfile, frombuffer, memmap, loadtxt; get_type_hints, ForwardRef, mro; string
-  (quoted) type annotations; and assigning to attributes of modules (np.mean = ...).
+  builtins, type, os, sys, subprocess, threading, multiprocessing, signal, pickle, ctypes,
+  SystemExit, BaseException; frame and traceback attributes (tb_frame, f_back, f_locals,
+  f_globals, gi_frame, ...); file I/O such as load, save, savez, tofile, fromfile, frombuffer,
+  memmap, open_memmap, fromregex, loadtxt and anything under np.lib, np.testing, torch.package
+  or a callback API; get_type_hints, ForwardRef, mro; string (quoted) type annotations; global
+  and nonlocal; redefining template names (build, the learner class, imported names); and
+  assigning to attributes of anything except learner, self, or an object your code just built
+  with a library call (opt = torch.optim.SGD(...); opt.x = ... is fine, np.mean = ... is not).
   Read hyperparameters with condition.get("params", {}).get("name", default); keep state in
   learner.state (a plain dict), not in globals.
 - Keep the whole learner at or under 1,000,000 parameters (the harness marks larger models
