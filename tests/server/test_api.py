@@ -675,6 +675,18 @@ def test_api_experiment_stream_ends_with_experiment_then_done(
     assert detail["log_tail"] is None or isinstance(detail["log_tail"], str)
 
 
+def test_log_tail_reads_only_the_end_of_a_huge_log(tmp_path: Path) -> None:
+    from research_agent.server.api import _tail
+
+    log = tmp_path / "sandbox.log"
+    log.write_bytes(b"x" * 5_000_000 + b"END")
+    got = _tail(log, 4000)
+    assert len(got) == 4000 and got.endswith("END")
+    short = tmp_path / "short.log"
+    short.write_text("abc")
+    assert _tail(short, 4000) == "abc"
+
+
 def test_api_experiment_failure_still_ends_with_experiment_then_done(
     tmp_settings: Settings, services: Services
 ) -> None:

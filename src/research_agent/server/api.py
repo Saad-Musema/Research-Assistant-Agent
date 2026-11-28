@@ -70,6 +70,13 @@ _LOG_TAIL_CHARS = 4000
 REPLAY_MISS_MSG = "Not in the replay cache: rerun once with network to record it."
 
 
+def _tail(path: Path, n: int) -> str:
+    """Last n bytes of a file without reading the rest; the log is written by sandboxed code."""
+    with path.open("rb") as f:
+        f.seek(max(f.seek(0, 2) - n, 0))
+        return f.read(n).decode("utf-8", errors="replace")
+
+
 def _new_run_id() -> str:
     return f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
@@ -398,9 +405,7 @@ def create_app(
             if learner.is_file()
             else {}
         )
-        logs = "".join(
-            p.read_text(encoding="utf-8", errors="replace") for p in sorted(exp_dir.glob("*.log"))
-        )
+        logs = "".join(_tail(p, _LOG_TAIL_CHARS) for p in sorted(exp_dir.glob("*.log")))
         return ExperimentDetail(
             **record.model_dump(), code=code, log_tail=logs[-_LOG_TAIL_CHARS:] or None
         )

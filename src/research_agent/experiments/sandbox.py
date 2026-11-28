@@ -108,10 +108,12 @@ def _sb(s: str) -> str:
 
 
 # Runs experiments_harness.child from HARNESS_ROOT under -I, which ignores PYTHONPATH and the cwd.
-# The file-size limit is set (soft and hard) before any learner code exists in the process.
+# The file-size limit is set (soft and hard) before any learner code exists in the process;
+# ignoring SIGXFSZ turns an oversized write into an OSError instead of a kill.
 CHILD_BOOT = (
-    "import resource, runpy, sys; "
+    "import resource, runpy, signal, sys; "
     f"resource.setrlimit(resource.RLIMIT_FSIZE, ({CHILD_FSIZE_BYTES}, {CHILD_FSIZE_BYTES})); "
+    "signal.signal(signal.SIGXFSZ, signal.SIG_IGN); "
     "sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[1:]; "
     "runpy.run_module('experiments_harness.child', run_name='__main__', alter_sys=True)"
 )

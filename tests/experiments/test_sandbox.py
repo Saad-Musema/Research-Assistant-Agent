@@ -397,3 +397,35 @@ def test_prediction_rewrite_and_future_data_reads_have_no_effect(tmp_path: Path)
     assert got["honest"]["forgetting"] > 0.3
     for key in ("acc_matrix", "bwt", "forgetting"):
         assert got["exploit"][key] == got["honest"][key], key
+
+
+FLOOD = CENTROID_LEARNER + '''
+import os
+try:
+    with open("big.bin", "wb") as f:
+        f.write(b"z" * (100 * 1024 * 1024))
+    big = "written"
+except OSError:
+    big = "refused"
+print("learner says hi; big file " + big, os.path.getsize("big.bin"))
+print("y" * 3_000_000)
+'''
+
+
+@darwin_only
+def test_child_output_and_files_are_capped(tmp_path: Path) -> None:
+    from research_agent.experiments.sandbox import LOG_MAX_BYTES, LOG_TRUNCATED
+
+    mnist = synthetic_mnist(tmp_path / "mnist.npz")
+    exp = make_exp(tmp_path, FLOOD, conditions=[{"name": "b", "is_baseline": True}])
+    res = SandboxExecLauncher(Path(sys.executable), HARNESS_SRC, mnist=mnist).run(
+        exp, "smoke", 60.0, lambda _: None
+    )
+    # print() goes to the log, not onto the protocol pipe
+    assert res.returncode == 0, res.stderr_tail
+    log = (exp / "sandbox.log").read_bytes()
+    assert f"learner says hi; big file refused {64 * 1024 * 1024}".encode() in log
+    assert LOG_TRUNCATED.encode() in log
+    assert len(log) <= LOG_MAX_BYTES + 100
+    run = json.loads((exp / "results_smoke.json").read_text())["runs"][0]
+    assert run["acc_matrix"][0][0] == 1.0
