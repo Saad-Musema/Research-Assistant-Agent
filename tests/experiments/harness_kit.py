@@ -1,15 +1,13 @@
 """Synthetic MNIST, a numpy-only learner and an unsandboxed child launcher for harness tests."""
 
 import json
-import subprocess
 import sys
 import textwrap
-import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from experiments_harness.parent import ChildRun
+from experiments_harness.parent import ChildHandle
 
 from research_agent.experiments.sandbox import CHILD_BOOT
 
@@ -89,15 +87,10 @@ def make_exp(root: Path, learner: str, *, benchmark: str = "split_mnist", n_task
     return exp
 
 
-def local_child(run_dir: Path, data_dir: Path, timeout_s: float) -> ChildRun:
+def local_child(run_dir: Path, timeout_s: float) -> ChildHandle:
     """The real child code without the sandbox: isolates the parent-side guarantees."""
-    t0 = time.monotonic()
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", CHILD_BOOT, str(HARNESS_SRC), str(run_dir)],
-            cwd=run_dir / "work", capture_output=True, text=True, timeout=timeout_s, check=False,
-            env={"PATH": "/usr/bin:/bin", "HOME": str(run_dir / "work")},
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return ChildRun(-9, True, "", time.monotonic() - t0)
-    return ChildRun(proc.returncode, False, proc.stderr[-4000:], time.monotonic() - t0)
+    return ChildHandle(
+        [sys.executable, "-I", "-B", "-c", CHILD_BOOT, str(HARNESS_SRC), str(run_dir)],
+        cwd=run_dir / "work", env={"PATH": "/usr/bin:/bin", "HOME": str(run_dir / "work")},
+        timeout_s=timeout_s,
+    )  # fmt: skip

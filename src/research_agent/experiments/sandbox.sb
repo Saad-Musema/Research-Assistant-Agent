@@ -13,7 +13,8 @@
 ; no network of any kind
 (deny network*)
 
-; reads: system libraries, interpreter and env, harness, the run's label-free inputs
+; reads: system libraries, interpreter and env, harness, the run's learner and scratch dir;
+; all task data arrives over the parent's pipe
 (allow file-read*
   (literal "/")
   (subpath "/usr/lib")
@@ -27,7 +28,6 @@
   (subpath (param "PY_PREFIX"))
   (subpath (param "PY_BASE_PREFIX"))
   (subpath (param "HARNESS_ROOT"))
-  (subpath (param "DATA_DIR"))
   (subpath (param "RUN_DIR")))
 (allow file-map-executable
   (subpath "/usr/lib")
@@ -35,8 +35,7 @@
   (subpath (param "PY_PREFIX"))
   (subpath (param "PY_BASE_PREFIX")))
 
-; writes: the run's outputs and scratch directories only
+; writes: the run's scratch directory only; results travel over the pipe
 (allow file-write*
-  (subpath (param "OUT_DIR"))
   (subpath (param "WORK_DIR"))
   (literal "/dev/null"))

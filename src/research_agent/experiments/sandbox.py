@@ -3,21 +3,19 @@ import os
 import signal
 import subprocess
 import threading
-import time
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, TextIO
+from typing import Literal, Protocol, Self
 
-from experiments_harness.parent import ChildRun, run_mode
+from experiments_harness.parent import ChildHandle, run_mode
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 PROFILE = Path(__file__).with_name("sandbox.sb")
 SAFE_PATH = "/usr/bin:/bin"
-STDERR_TAIL_CHARS = 4000
-JOIN_GRACE_S = 2.0
-TERM_GRACE_S = 0.5
+LOG_MAX_BYTES = 1_000_000
+LOG_TRUNCATED = "[log truncated at 1 MB]"
+CHILD_FSIZE_BYTES = 64 * 1024 * 1024
 
 Mode = Literal["smoke", "full"]
 
@@ -110,10 +108,42 @@ def _sb(s: str) -> str:
 
 
 # Runs experiments_harness.child from HARNESS_ROOT under -I, which ignores PYTHONPATH and the cwd.
+# The file-size limit is set (soft and hard) before any learner code exists in the process.
 CHILD_BOOT = (
-    "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[1:]; "
+    "import resource, runpy, sys; "
+    f"resource.setrlimit(resource.RLIMIT_FSIZE, ({CHILD_FSIZE_BYTES}, {CHILD_FSIZE_BYTES})); "
+    "sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[1:]; "
     "runpy.run_module('experiments_harness.child', run_name='__main__', alter_sys=True)"
 )
+
+
+class _CappedLog:
+    """Text log that stops at LOG_MAX_BYTES with one marker line; the child controls its input."""
+
+    def __init__(self, path: Path, mode: str) -> None:
+        self._f = path.open(mode, encoding="utf-8", errors="replace")
+        self._size = self._f.tell() if mode == "a" else 0
+        self._full = self._size >= LOG_MAX_BYTES
+        self._lock = threading.Lock()
+
+    def write(self, text: str) -> None:
+        with self._lock:
+            if self._full:
+                return
+            room = LOG_MAX_BYTES - self._size
+            data = text.encode("utf-8", errors="replace")
+            if len(data) > room:
+                data = data[:room] + f"\n{LOG_TRUNCATED}\n".encode()
+                self._full = True
+            self._f.write(data.decode("utf-8", errors="replace"))
+            self._f.flush()
+            self._size += len(data)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._f.close()
 
 
 class SandboxExecLauncher:
@@ -145,7 +175,7 @@ class SandboxExecLauncher:
             self._prefix_cache = _real(Path(out[0])), _real(Path(out[1]))
         return self._prefix_cache
 
-    def _params(self, run_dir: Path, data_dir: Path) -> dict[str, str]:
+    def _params(self, run_dir: Path) -> dict[str, str]:
         prefix, base = self._prefixes()
         return {
             "PYTHON": os.path.abspath(self.python),
@@ -155,16 +185,14 @@ class SandboxExecLauncher:
             "PY_PREFIX": prefix,
             "PY_BASE_PREFIX": base,
             "HARNESS_ROOT": _real(self.harness_root),
-            "DATA_DIR": _real(data_dir),
             "RUN_DIR": _real(run_dir),
-            "OUT_DIR": _real(run_dir / "outputs"),
             "WORK_DIR": _real(run_dir / "work"),
         }
 
     def _profile(self, params: dict[str, str]) -> str:
         # stat() is allowed only on the read allowlist and the directories above it
-        roots = [params[k] for k in ("PY_PREFIX", "PY_BASE_PREFIX", "HARNESS_ROOT", "DATA_DIR",
-                                     "RUN_DIR", "PYTHON", "PYTHON_REAL")]  # fmt: skip
+        roots = [params[k] for k in ("PY_PREFIX", "PY_BASE_PREFIX", "HARNESS_ROOT", "RUN_DIR",
+                                     "PYTHON", "PYTHON_REAL")]  # fmt: skip
         links = sorted(set().union(*(_symlinks(p) for p in (params["PYTHON"], params["PY_PREFIX"]))))
         meta = " ".join(f"(literal {_sb(a)})" for a in _ancestors(roots + links))
         extra = f"\n(allow file-read-metadata {meta})\n" if meta else ""
@@ -172,8 +200,8 @@ class SandboxExecLauncher:
             extra += "(allow file-read* " + " ".join(f"(literal {_sb(a)})" for a in links) + ")\n"
         return PROFILE.read_text() + extra
 
-    def _argv(self, run_dir: Path, data_dir: Path) -> list[str]:
-        params = self._params(run_dir, data_dir)
+    def _argv(self, run_dir: Path) -> list[str]:
+        params = self._params(run_dir)
         argv = [SANDBOX_EXEC, "-p", self._profile(params)]
         for k, v in params.items():
             argv += ["-D", f"{k}={v}"]
@@ -194,68 +222,16 @@ class SandboxExecLauncher:
             "OMP_NUM_THREADS": "1",
         }
 
-    def launch_child(
-        self, run_dir: Path, data_dir: Path, timeout_s: float, log: TextIO | None = None
-    ) -> ChildRun:
-        """One sandboxed child; stdout and stderr go to log only, never to listeners."""
+    def start_child(
+        self, run_dir: Path, timeout_s: float, log: Callable[[str], None] | None = None
+    ) -> ChildHandle:
+        """One sandboxed child on protocol pipes; its stderr goes to log only, never to listeners."""
         run_dir = run_dir.resolve()
-        for d in ("outputs", "work"):
-            (run_dir / d).mkdir(parents=True, exist_ok=True)
-        argv = self._argv(run_dir, data_dir)
-        env = self._env(run_dir)
-        start = time.monotonic()
-        stderr_tail: deque[str] = deque()
-        stderr_size = 0
-        lock = threading.Lock()
-        proc = subprocess.Popen(
-            argv,
-            cwd=run_dir / "work",
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-        )
-
-        def write(line: str) -> None:
-            if log is not None:
-                with lock:
-                    log.write(line)
-
-        def pump_err() -> None:
-            nonlocal stderr_size
-            assert proc.stderr is not None
-            for line in proc.stderr:
-                write(f"[stderr] {line}")
-                with lock:
-                    stderr_tail.append(line)
-                    stderr_size += len(line)
-                    while stderr_size > STDERR_TAIL_CHARS and len(stderr_tail) > 1:
-                        stderr_size -= len(stderr_tail.popleft())
-
-        def pump_out() -> None:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                write(line)
-
-        threads = [threading.Thread(target=f, daemon=True) for f in (pump_err, pump_out)]
-        for t in threads:
-            t.start()
-        timed_out = False
-        try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        finally:
-            # also reaps stragglers left behind by a clean exit
-            self._kill_group(proc)
-        for t in threads:
-            t.join(timeout=JOIN_GRACE_S)
-        with lock:
-            tail = "".join(stderr_tail)[-STDERR_TAIL_CHARS:]
-        return ChildRun(proc.returncode, timed_out, tail, time.monotonic() - start)
+        (run_dir / "work").mkdir(parents=True, exist_ok=True)
+        return ChildHandle(
+            self._argv(run_dir), cwd=run_dir / "work", env=self._env(run_dir),
+            timeout_s=timeout_s, log=log,
+        )  # fmt: skip
 
     def run(
         self,
@@ -267,32 +243,15 @@ class SandboxExecLauncher:
         if self.mnist is None:
             raise ValueError("SandboxExecLauncher.run needs the MNIST path")
         exp_dir = exp_dir.resolve()
-        with (exp_dir / "sandbox.log").open("w") as log:
+        # the smoke log is kept when the full run starts; a new smoke run starts afresh
+        with _CappedLog(exp_dir / "sandbox.log", "w" if mode == "smoke" else "a") as log:
 
-            def child(run_dir: Path, data_dir: Path, budget_s: float) -> ChildRun:
-                log.write(f"=== {run_dir.relative_to(exp_dir)}\n")
-                log.flush()
-                return self.launch_child(run_dir, data_dir, budget_s, log)
+            def child(run_dir: Path, budget_s: float) -> ChildHandle:
+                log.write(f"=== {mode} {run_dir.relative_to(exp_dir)}\n")
+                return self.start_child(run_dir, budget_s, log.write)
 
             out = run_mode(
                 exp_dir, mode, self.mnist, child, on_line, timeout_s,
                 per_run_s=self.per_run_s.get(mode),
             )  # fmt: skip
         return LaunchResult(out.returncode, out.timed_out, out.stderr_tail, out.seconds)
-
-    @staticmethod
-    def _kill_group(proc: subprocess.Popen) -> None:
-        pgid = proc.pid  # start_new_session makes the child its own group leader
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            proc.wait()
-            return
-        deadline = time.monotonic() + TERM_GRACE_S
-        while time.monotonic() < deadline and proc.poll() is None:
-            time.sleep(0.02)
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass  # macOS returns EPERM for a group holding only zombies
-        proc.wait()
