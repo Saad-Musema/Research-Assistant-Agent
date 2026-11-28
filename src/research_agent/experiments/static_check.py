@@ -110,9 +110,7 @@ def _annotations(node: ast.AST) -> list[ast.expr]:
     out: list[ast.expr | None] = []
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         out.append(node.returns)
-    elif isinstance(node, ast.arg):
-        out.append(node.annotation)
-    elif isinstance(node, ast.AnnAssign):
+    elif isinstance(node, (ast.arg, ast.AnnAssign)):
         out.append(node.annotation)
     return [a for a in out if a is not None]
 
