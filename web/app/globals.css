@@ -25,6 +25,9 @@
   --critic: #ea580c;
   --strategist: #ca8a04;
   --novelty: #65a30d;
+  --experimenter: #0891b2;
+  --sandbox: #64748b;
+  --results-critic: #db2777;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -53,6 +56,9 @@
     --critic: #fb923c;
     --strategist: #facc15;
     --novelty: #a3e635;
+    --experimenter: #22d3ee;
+    --sandbox: #94a3b8;
+    --results-critic: #f472b6;
   }
 }
 
@@ -79,6 +85,9 @@
   --color-critic: var(--critic);
   --color-strategist: var(--strategist);
   --color-novelty: var(--novelty);
+  --color-experimenter: var(--experimenter);
+  --color-sandbox: var(--sandbox);
+  --color-results-critic: var(--results-critic);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
