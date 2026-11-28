@@ -11,14 +11,20 @@ from research_agent.crew.plan_crew import PlanCrew
 from research_agent.crew.plan_messages import ResearchPlan
 from research_agent.crew.supervisor import Crew
 from research_agent.crew.tools import ToolContext, ToolRegistry, default_registry
+from research_agent.experiments.runner import ExperimentRunner
+from research_agent.experiments.sandbox import Launcher, SandboxExecLauncher
+from research_agent.experiments.spec import ExperimentRecord
+from research_agent.experiments.store import ExperimentStore
 from research_agent.ingest.ingestor import Ingestor, IngestReport
 from research_agent.ingest.store import ChunkStore
 from research_agent.llm.base import LLM, ToolCall
+from research_agent.plans.store import PlanStore
 from research_agent.retrieval.embedders import Embedder, SentenceTransformerEmbedder
 from research_agent.retrieval.retriever import HybridRetriever
 from research_agent.trace.recorder import Run, RunRecorder, Step
 from research_agent.types import DocMeta, Evidence
 
+HARNESS_ROOT = Path(__file__).resolve().parents[2] / "experiments_harness" / "src"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -173,6 +179,64 @@ def make_plan(
         services.retriever.save()
     assert crew.plan_path is not None
     return plan, crew.plan_path
+
+
+def run_experiment(
+    settings: Settings,
+    plan_id: str,
+    direction_id: str,
+    *,
+    llm: LLM,
+    services: Services,
+    launcher: Launcher | None = None,
+    on_step: Callable[[Step], None] | None = None,
+    run_id: str | None = None,
+    experiment_id: str | None = None,
+    backend: str | None = None,
+) -> tuple[ExperimentRecord, Path]:
+    assert settings.plans_dir is not None
+    plan_store = PlanStore(settings.plans_dir)
+    plan = plan_store.get(plan_id)
+    if plan is None:
+        raise KeyError(plan_id)
+    direction = next((d for d in plan.directions if d.id == direction_id), None)
+    if direction is None:
+        raise KeyError(direction_id)
+    if direction.status != "approved":
+        raise ValueError(f"direction {direction_id} is {direction.status}, not approved")
+    if launcher is None:
+        launcher = _real_launcher(settings)
+    config = {**settings.model_dump(mode="json", exclude={"api_key"}), "kind": "experiment"}
+    recorder = RunRecorder(direction.title, config, run_id=run_id, on_step=on_step)
+    runner = ExperimentRunner(
+        llm,
+        launcher,
+        ExperimentStore(settings.experiments_dir / "runs"),
+        plan_store,
+        services.ingestor,
+        settings,
+    )
+    try:
+        record = runner.run(plan, direction, recorder, experiment_id, backend)
+    except BaseException:
+        recorder.save(settings.runs_dir)  # keep the partial trace of a failed run
+        raise
+    path = recorder.save(settings.runs_dir)
+    return record, path
+
+
+def experiments_ready(settings: Settings) -> bool:
+    mnist = settings.mnist_path
+    python = settings.experiments_dir / ".venv" / "bin" / "python"
+    return python.exists() and mnist is not None and mnist.exists()
+
+
+def _real_launcher(settings: Settings) -> Launcher:
+    python = settings.experiments_dir / ".venv" / "bin" / "python"
+    mnist = settings.mnist_path
+    if not experiments_ready(settings) or mnist is None:
+        raise RuntimeError("experiment environment not set up")
+    return SandboxExecLauncher(python, HARNESS_ROOT, mnist)
 
 
 def _source_brief_path(settings: Settings, run_id: str) -> Path:

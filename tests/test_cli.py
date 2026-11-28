@@ -4,14 +4,25 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from research_agent import app as app_module
 from research_agent import cli
 from research_agent.app import Services, build_services
 from research_agent.arxiv_client import ArxivPaper, FakeArxivClient
 from research_agent.config import Settings
 from research_agent.crew.messages import Brief
+from research_agent.experiments.sandbox import FakeLauncher
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
+from research_agent.plans.store import PlanStore
 from research_agent.retrieval.embedders import HashEmbedder
 from research_agent.trace.recorder import RunRecorder
+from tests.experiments.test_runner import GOOD as GOOD_REGIONS
+from tests.experiments.test_runner import _direction as exp_direction
+from tests.experiments.test_runner import _full as exp_full
+from tests.experiments.test_runner import _judge as exp_judge
+from tests.experiments.test_runner import _llm as exp_llm
+from tests.experiments.test_runner import _plan as exp_plan
+from tests.experiments.test_runner import _smoke as exp_smoke
+from tests.experiments.test_runner import _spec_dict as exp_spec_dict
 from tests.export.conftest import save_run
 
 runner = CliRunner()
@@ -347,3 +358,61 @@ def test_cli_plan_set_keeps_note_and_clear_note_removes_it(
         runner.invoke(cli.app, ["plan-set", pid, "d1", "approved", "--clear-note"]).exit_code == 0
     )
     assert note() is None
+
+
+# --- experiments ---------------------------------------------------------------------------
+
+
+def _exp_setup(env: Settings, monkeypatch: pytest.MonkeyPatch, status: str = "approved") -> None:
+    assert env.plans_dir is not None
+    PlanStore(env.plans_dir).save(exp_plan(exp_direction(status)))
+    launcher = FakeLauncher({"smoke": exp_smoke(), "full": exp_full()})
+    monkeypatch.setattr(app_module, "_real_launcher", lambda s: launcher)
+    llm = exp_llm(exp_spec_dict(), GOOD_REGIONS, exp_judge())
+    monkeypatch.setattr(cli, "make_llm", lambda s, replay=False: llm)
+
+
+def test_cli_experiment_happy_path_with_fakes(
+    env: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _exp_setup(env, monkeypatch)
+    res = runner.invoke(cli.app, ["experiment", "plan-1", "d1", "--backend", "torch"])
+    assert res.exit_code == 0, res.output
+    assert "supported" in res.output and "wide" in res.output
+    listing = runner.invoke(cli.app, ["experiments"])
+    assert listing.exit_code == 0 and "supported" in listing.output
+    exp_id = next((env.experiments_dir / "runs").iterdir()).name
+    show = runner.invoke(cli.app, ["experiment-show", exp_id])
+    assert show.exit_code == 0 and "plain" in show.output and "supported" in show.output
+    assert runner.invoke(cli.app, ["experiment-show", "exp-nope"]).exit_code == 1
+
+
+def test_cli_experiment_json_prints_record(env: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    _exp_setup(env, monkeypatch)
+    res = runner.invoke(cli.app, ["experiment", "plan-1", "d1", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["plan_id"] == "plan-1"
+
+
+def test_cli_experiment_rejects_unapproved_and_unknown(
+    env: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _exp_setup(env, monkeypatch, status="draft")
+    assert runner.invoke(cli.app, ["experiment", "plan-1", "d1"]).exit_code == 1
+    assert runner.invoke(cli.app, ["experiment", "nope", "d1"]).exit_code == 1
+    assert runner.invoke(cli.app, ["experiment", "plan-1", "zz"]).exit_code == 1
+    assert runner.invoke(cli.app, ["experiment", "plan-1", "d1", "--backend", "jax"]).exit_code == 2
+    assert not (env.experiments_dir / "runs").exists()
+
+
+def test_cli_experiments_setup_requires_approval(
+    env: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_env(d: Path) -> Path:
+        raise AssertionError("environment created")
+
+    monkeypatch.setattr("research_agent.experiments.setup._ensure_venv", no_env)
+    assert env.mnist_path is not None
+    res = runner.invoke(cli.app, ["experiments-setup"], input="n\n")
+    assert res.exit_code == 1, res.output
+    assert not env.mnist_path.exists()
