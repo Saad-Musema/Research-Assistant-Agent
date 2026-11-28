@@ -198,7 +198,14 @@ export default function DirectionCard({
           <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5">
             <h4 className="eyebrow">Experiment</h4>
             {d.experiment_verdict ? (
-              <VerdictBadge view={verdictView({ status: "done", verdict: d.experiment_verdict, reason: null })} compact />
+              <VerdictBadge
+                view={verdictView(
+                  d.experiment_verdict === "invalid" || d.experiment_verdict === "failed"
+                    ? { status: d.experiment_verdict, verdict: null, reason: null }
+                    : { status: "done", verdict: d.experiment_verdict, reason: null },
+                )}
+                compact
+              />
             ) : (
               <span className="text-xs text-muted">No verdict</span>
             )}

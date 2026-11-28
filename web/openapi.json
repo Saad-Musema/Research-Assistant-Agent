@@ -839,6 +839,9 @@
         "properties": {
           "name": {
             "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Name"
           },
           "params": {
@@ -859,6 +862,7 @@
               ]
             },
             "type": "object",
+            "maxProperties": 32,
             "title": "Params"
           },
           "is_baseline": {
@@ -1445,6 +1449,7 @@
           },
           "rationale": {
             "type": "string",
+            "maxLength": 4000,
             "title": "Rationale"
           }
         },
@@ -2173,7 +2178,14 @@
           "acc_matrix": {
             "items": {
               "items": {
-                "type": "number"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "type": "array"
             },
