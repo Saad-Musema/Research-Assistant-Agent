@@ -8,7 +8,9 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TextIO
+
+from experiments_harness.parent import ChildRun, run_mode
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 PROFILE = Path(__file__).with_name("sandbox.sb")
@@ -77,57 +79,183 @@ def _real(p: Path) -> str:
     return os.path.realpath(p)
 
 
+def _ancestors(paths: list[str]) -> list[str]:
+    out: set[str] = set()
+    for p in paths:
+        parent = os.path.dirname(p)
+        while parent not in out and parent != "/":
+            out.add(parent)
+            parent = os.path.dirname(parent)
+    return sorted(out)
+
+
+def _symlinks(path: str, depth: int = 0) -> set[str]:
+    """Every symlink met while resolving path, so the kernel can follow the chain."""
+    out: set[str] = set()
+    if depth > 16:
+        return out
+    cur = "/"
+    for part in Path(path).parts[1:]:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            out.add(cur)
+            target = os.path.join(os.path.dirname(cur), os.readlink(cur))
+            out |= _symlinks(os.path.normpath(target), depth + 1)
+            cur = os.path.realpath(cur)
+    return out
+
+
+def _sb(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+# Runs experiments_harness.child from HARNESS_ROOT under -I, which ignores PYTHONPATH and the cwd.
+CHILD_BOOT = (
+    "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[1:]; "
+    "runpy.run_module('experiments_harness.child', run_name='__main__', alter_sys=True)"
+)
+
+
 class SandboxExecLauncher:
-    def __init__(self, python: Path, harness_root: Path, mnist: Path | None = None) -> None:
+    """Trusted parent: orchestrates one sandboxed child per (condition, seed) and scores it."""
+
+    def __init__(
+        self,
+        python: Path,
+        harness_root: Path,
+        mnist: Path | None = None,
+        per_run_s: dict[str, float] | None = None,
+    ) -> None:
         if not Path(SANDBOX_EXEC).exists():
             raise SandboxUnavailable(f"{SANDBOX_EXEC} not found; experiments need macOS")
         self.python = python
         self.harness_root = harness_root
         self.mnist = mnist
+        self.per_run_s = per_run_s or {}
+        self._prefix_cache: tuple[str, str] | None = None
 
     def _prefixes(self) -> tuple[str, str]:
         # venv prefix, plus the interpreter install it links to
-        out = subprocess.run(
-            [str(self.python), "-I", "-c", "import sys;print(sys.prefix);print(sys.base_prefix)"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.splitlines()
-        return _real(Path(out[0])), _real(Path(out[1]))
+        if self._prefix_cache is None:
+            out = subprocess.run(
+                [str(self.python), "-I", "-c",
+                 "import sys;print(sys.prefix);print(sys.base_prefix)"],
+                capture_output=True, text=True, check=True,
+            ).stdout.splitlines()  # fmt: skip
+            self._prefix_cache = _real(Path(out[0])), _real(Path(out[1]))
+        return self._prefix_cache
 
-    def _argv(self, exp_dir: Path, mode: Mode) -> list[str]:
+    def _params(self, run_dir: Path, data_dir: Path) -> dict[str, str]:
         prefix, base = self._prefixes()
-        mnist = self.mnist or Path("/nonexistent-mnist")
-        return [
-            SANDBOX_EXEC,
-            "-f", str(PROFILE),
-            "-D", f"EXP_DIR={_real(exp_dir)}",
-            "-D", f"PY_PREFIX={prefix}",
-            "-D", f"PY_BASE_PREFIX={base}",
-            "-D", f"HARNESS_ROOT={_real(self.harness_root)}",
-            "-D", f"MNIST_PATH={_real(mnist)}",
-            str(self.python), "-m", "experiments_harness.entry", str(exp_dir), "--mode", mode,
-        ]  # fmt: skip
+        return {
+            "PYTHON": os.path.abspath(self.python),
+            "PYTHON_REAL": _real(self.python),
+            # framework builds (Homebrew, python.org) re-exec this stub at startup
+            "PYTHON_APP": os.path.join(base, "Resources/Python.app/Contents/MacOS/Python"),
+            "PY_PREFIX": prefix,
+            "PY_BASE_PREFIX": base,
+            "HARNESS_ROOT": _real(self.harness_root),
+            "DATA_DIR": _real(data_dir),
+            "RUN_DIR": _real(run_dir),
+            "OUT_DIR": _real(run_dir / "outputs"),
+            "WORK_DIR": _real(run_dir / "work"),
+        }
 
-    def _env(self, exp_dir: Path) -> dict[str, str]:
-        tmp = exp_dir / ".tmp"
-        tmp.mkdir(exist_ok=True)
-        env = {
+    def _profile(self, params: dict[str, str]) -> str:
+        # stat() is allowed only on the read allowlist and the directories above it
+        roots = [params[k] for k in ("PY_PREFIX", "PY_BASE_PREFIX", "HARNESS_ROOT", "DATA_DIR",
+                                     "RUN_DIR", "PYTHON", "PYTHON_REAL")]  # fmt: skip
+        links = sorted(set().union(*(_symlinks(p) for p in (params["PYTHON"], params["PY_PREFIX"]))))
+        meta = " ".join(f"(literal {_sb(a)})" for a in _ancestors(roots + links))
+        extra = f"\n(allow file-read-metadata {meta})\n" if meta else ""
+        if links:
+            extra += "(allow file-read* " + " ".join(f"(literal {_sb(a)})" for a in links) + ")\n"
+        return PROFILE.read_text() + extra
+
+    def _argv(self, run_dir: Path, data_dir: Path) -> list[str]:
+        params = self._params(run_dir, data_dir)
+        argv = [SANDBOX_EXEC, "-p", self._profile(params)]
+        for k, v in params.items():
+            argv += ["-D", f"{k}={v}"]
+        return [*argv, str(self.python), "-I", "-B", "-u", "-c", CHILD_BOOT,
+                params["HARNESS_ROOT"], params["RUN_DIR"]]  # fmt: skip
+
+    def _env(self, run_dir: Path) -> dict[str, str]:
+        work = run_dir / "work"
+        tmp = work / "tmp"
+        tmp.mkdir(parents=True, exist_ok=True)
+        return {
             "PATH": SAFE_PATH,
-            "HOME": str(exp_dir),
+            "HOME": str(work),
             "TMPDIR": str(tmp),
             "XDG_CACHE_HOME": str(tmp),
             "MPLCONFIGDIR": str(tmp),
             "JAX_PLATFORMS": "cpu",
             "OMP_NUM_THREADS": "1",
-            "PYTHONPATH": _real(self.harness_root),
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONNOUSERSITE": "1",
-            "PYTHONUNBUFFERED": "1",
         }
-        if self.mnist is not None:
-            env["RA_MNIST_PATH"] = _real(self.mnist)
-        return env
+
+    def launch_child(
+        self, run_dir: Path, data_dir: Path, timeout_s: float, log: TextIO | None = None
+    ) -> ChildRun:
+        """One sandboxed child; stdout and stderr go to log only, never to listeners."""
+        run_dir = run_dir.resolve()
+        for d in ("outputs", "work"):
+            (run_dir / d).mkdir(parents=True, exist_ok=True)
+        argv = self._argv(run_dir, data_dir)
+        env = self._env(run_dir)
+        start = time.monotonic()
+        stderr_tail: deque[str] = deque()
+        stderr_size = 0
+        lock = threading.Lock()
+        proc = subprocess.Popen(
+            argv,
+            cwd=run_dir / "work",
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+
+        def write(line: str) -> None:
+            if log is not None:
+                with lock:
+                    log.write(line)
+
+        def pump_err() -> None:
+            nonlocal stderr_size
+            assert proc.stderr is not None
+            for line in proc.stderr:
+                write(f"[stderr] {line}")
+                with lock:
+                    stderr_tail.append(line)
+                    stderr_size += len(line)
+                    while stderr_size > STDERR_TAIL_CHARS and len(stderr_tail) > 1:
+                        stderr_size -= len(stderr_tail.popleft())
+
+        def pump_out() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                write(line)
+
+        threads = [threading.Thread(target=f, daemon=True) for f in (pump_err, pump_out)]
+        for t in threads:
+            t.start()
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
+            # also reaps stragglers left behind by a clean exit
+            self._kill_group(proc)
+        for t in threads:
+            t.join(timeout=JOIN_GRACE_S)
+        with lock:
+            tail = "".join(stderr_tail)[-STDERR_TAIL_CHARS:]
+        return ChildRun(proc.returncode, timed_out, tail, time.monotonic() - start)
 
     def run(
         self,
@@ -136,67 +264,21 @@ class SandboxExecLauncher:
         timeout_s: float,
         on_line: Callable[[dict], None],
     ) -> LaunchResult:
+        if self.mnist is None:
+            raise ValueError("SandboxExecLauncher.run needs the MNIST path")
         exp_dir = exp_dir.resolve()
-        argv = self._argv(exp_dir, mode)
-        env = self._env(exp_dir)
-        start = time.monotonic()
-        stderr_tail: deque[str] = deque()
-        stderr_size = 0
-        lock = threading.Lock()
-
         with (exp_dir / "sandbox.log").open("w") as log:
-            proc = subprocess.Popen(
-                argv,
-                cwd=exp_dir,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                errors="replace",
-                start_new_session=True,
-            )
 
-            def pump_err() -> None:
-                nonlocal stderr_size
-                assert proc.stderr is not None
-                for line in proc.stderr:
-                    with lock:
-                        log.write(f"[stderr] {line}")
-                        stderr_tail.append(line)
-                        stderr_size += len(line)
-                        while stderr_size > STDERR_TAIL_CHARS and len(stderr_tail) > 1:
-                            stderr_size -= len(stderr_tail.popleft())
+            def child(run_dir: Path, data_dir: Path, budget_s: float) -> ChildRun:
+                log.write(f"=== {run_dir.relative_to(exp_dir)}\n")
+                log.flush()
+                return self.launch_child(run_dir, data_dir, budget_s, log)
 
-            def pump_out() -> None:
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    with lock:
-                        log.write(line)
-                    try:
-                        obj = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(obj, dict):
-                        on_line(obj)
-
-            threads = [threading.Thread(target=f, daemon=True) for f in (pump_err, pump_out)]
-            for t in threads:
-                t.start()
-            timed_out = False
-            try:
-                proc.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-            finally:
-                # also reaps stragglers left behind by a clean exit
-                self._kill_group(proc)
-            for t in threads:
-                t.join(timeout=JOIN_GRACE_S)
-
-        with lock:
-            tail = "".join(stderr_tail)[-STDERR_TAIL_CHARS:]
-        return LaunchResult(proc.returncode, timed_out, tail, time.monotonic() - start)
+            out = run_mode(
+                exp_dir, mode, self.mnist, child, on_line, timeout_s,
+                per_run_s=self.per_run_s.get(mode),
+            )  # fmt: skip
+        return LaunchResult(out.returncode, out.timed_out, out.stderr_tail, out.seconds)
 
     @staticmethod
     def _kill_group(proc: subprocess.Popen) -> None:
