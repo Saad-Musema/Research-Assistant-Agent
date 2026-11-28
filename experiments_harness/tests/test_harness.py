@@ -54,12 +54,47 @@ def _factory(spy: Spy) -> Any:
 
 
 def test_harness_never_passes_test_labels():
-    tasks, spy = _tasks(), Spy()
+    # equal train/test sizes so a shape guard cannot make the comparison vacuous
+    rng = np.random.default_rng(0)
+    tasks = []
+    for i in range(3):
+        x, y = _split(rng, 20, 6)
+        xt, _ = _split(rng, 20, 6)
+        tasks.append(Task(i, x, y, xt, np.full(20, 7 + i, dtype=np.int32), 2))
+    spy = Spy()
     run_condition(_factory(spy), tasks, COND, 0, epochs_per_task=2, limits=Limits())
+    assert spy.seen
     for x, y in spy.seen:
         for t in tasks:
-            assert not (x.shape == t.x_test.shape and np.array_equal(x, t.x_test))
-            assert not (y.shape == t.y_test.shape and np.array_equal(y, t.y_test))
+            assert x.shape == t.x_test.shape and not np.array_equal(np.sort(x, 0), np.sort(t.x_test, 0))
+            assert not np.shares_memory(x, t.x_test) and not np.shares_memory(y, t.y_test)
+            assert not np.array_equal(np.sort(y), np.sort(t.y_test))
+
+
+class Mutator(Spy):
+    def predict(self, task_id: int, x: np.ndarray) -> np.ndarray:
+        out = np.stack([x[:, 0], 1 - x[:, 0]], axis=1).astype(np.float32)
+        x[:] = 0.0
+        return out
+
+
+def test_in_place_mutation_of_test_inputs_stays_local():
+    tasks = _tasks()
+    before = [t.x_test.copy() for t in tasks]
+    res = run_condition(_factory(Mutator()), tasks, COND, 0, epochs_per_task=1, limits=Limits())
+    assert all(np.array_equal(b, t.x_test) for b, t in zip(before, tasks))
+    assert res.acc_matrix[1][0] == res.acc_matrix[0][0] == res.acc_matrix[2][0]
+
+
+class GlobalRng(Spy):
+    def predict(self, task_id: int, x: np.ndarray) -> np.ndarray:
+        return np.random.randn(len(x), 2)
+
+
+def test_global_numpy_rng_is_seeded_per_run():
+    a = run_condition(_factory(GlobalRng()), _tasks(), COND, 4, epochs_per_task=1, limits=Limits())
+    b = run_condition(_factory(GlobalRng()), _tasks(), COND, 4, epochs_per_task=1, limits=Limits())
+    assert a.acc_matrix == b.acc_matrix
 
 
 def test_harness_trains_tasks_in_order():
@@ -131,3 +166,17 @@ def test_run_checks_param_cap_and_range():
     assert any("acc" in x for x in f)
     f = run_checks(_result(bwt=float("nan")), COND, "split_mnist", smoke=False)
     assert any("bwt" in x and "finite" in x for x in f)
+
+
+def test_param_cap_failure_is_not_repeated_as_range_failures():
+    nan = float("nan")
+    f = run_checks(_result(params=2_000_000, acc_matrix=[[None, 0.0], [None, None]], acc=nan,
+                           bwt=nan, forgetting=nan), COND, "split_mnist", smoke=True)
+    assert len(f) == 1 and "exceed cap" in f[0]
+
+
+def test_slow_run_and_nan_task1_are_check_failures():
+    f = run_checks(_result(seconds=301.0), COND, "split_mnist", smoke=False)
+    assert any("300" in x for x in f)
+    f = run_checks(_result(task1_acc_after_task1=float("nan")), COND, "split_mnist", smoke=True)
+    assert any("task-1" in x and "finite" in x for x in f)

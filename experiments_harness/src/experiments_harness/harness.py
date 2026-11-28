@@ -1,5 +1,10 @@
-"""Task loop, evaluation and accuracy matrix. Fixed code: the learner cannot change it."""
+"""Evaluation and the accuracy matrix: trusted code that holds the test labels.
 
+`evaluate` turns a learner's test-set logits into R and the metrics. In production the logits come
+from a sandboxed child process (see parent.py); `run_condition` runs the same task loop in-process
+for tests and development only, where the learner shares a process with the labels."""
+
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -8,12 +13,12 @@ from typing import Any
 import numpy as np
 
 from . import metrics
+from .child import LearnerFactory, train_and_predict
 from .data import Task
-from .learner import Learner
 
 MAX_PARAMS = 1_000_000
 
-LearnerFactory = Callable[[dict[str, Any], int, int, int], Learner]
+Preds = Callable[[int, int], np.ndarray | str]
 
 
 @dataclass
@@ -23,7 +28,8 @@ class Limits:
 
 @dataclass
 class RunResult:
-    acc_matrix: list[list[float]]
+    # cells j > i are never evaluated and hold 0.0; None marks a non-finite evaluated cell
+    acc_matrix: list[list[float | None]]
     acc: float
     bwt: float
     forgetting: float
@@ -38,20 +44,52 @@ def _add(failures: list[str], msg: str) -> None:
         failures.append(msg)
 
 
-def _evaluate(learner: Learner, task: Task, failures: list[str]) -> float:
-    try:
-        out = np.asarray(learner.predict(task.task_id, task.x_test), dtype=np.float64)
-    except Exception as e:  # noqa: BLE001 - learner bugs become data, not crashes
-        _add(failures, f"predict raised {type(e).__name__}: {e}")
-        return float("nan")
-    want = (len(task.x_test), task.n_classes)
+def _accuracy(out: np.ndarray | str, y: np.ndarray, n_classes: int, failures: list[str]) -> float:
+    if isinstance(out, str):
+        _add(failures, out)
+        return math.nan
+    want = (len(y), n_classes)
     if out.shape != want:
         _add(failures, f"predict returned shape {out.shape}, expected {want}")
-        return float("nan")
-    if not np.isfinite(out).all():
+        return math.nan
+    if not np.issubdtype(out.dtype, np.floating) or not np.isfinite(out).all():
         _add(failures, "predict returned non-finite logits")
-        return float("nan")
-    return float((out.argmax(axis=1) == task.y_test).mean())
+        return math.nan
+    return float((out.argmax(axis=1) == y).mean())
+
+
+def evaluate(
+    preds: Preds,
+    y_test: list[np.ndarray],
+    n_classes: int,
+    *,
+    params: int,
+    seconds: float,
+    failures: list[str],
+    max_params: int = MAX_PARAMS,
+) -> RunResult:
+    """R[i][j] from preds(i, j) (logits, or a failure message when they are missing)."""
+    n = len(y_test)
+    failures = list(failures)
+    r = np.full((n, n), np.nan)
+    if params <= max_params:
+        for i in range(n):
+            for j in range(i + 1):
+                r[i][j] = _accuracy(preds(i, j), y_test[j], n_classes, failures)
+    matrix: list[list[float | None]] = [
+        [(float(v) if math.isfinite(v) else None) if j <= i else 0.0 for j, v in enumerate(row)]
+        for i, row in enumerate(r)
+    ]
+    return RunResult(
+        acc_matrix=matrix,
+        acc=metrics.acc(r),
+        bwt=metrics.bwt(r),
+        forgetting=metrics.forgetting(r),
+        params=params,
+        seconds=seconds,
+        task1_acc_after_task1=float(r[0][0]),
+        check_failures=failures,
+    )
 
 
 def run_condition(
@@ -63,29 +101,26 @@ def run_condition(
     epochs_per_task: int,
     limits: Limits,
 ) -> RunResult:
+    """In-process run for tests and development: not isolated from the labels in `tasks`."""
     t0 = time.perf_counter()
-    n_tasks = len(tasks)
-    learner = learner_factory(condition, seed, tasks[0].x_train.shape[1], tasks[0].n_classes)
-    params = int(learner.num_params())
-    failures: list[str] = []
-    r = np.zeros((n_tasks, n_tasks))
-    if params > limits.max_params:
-        r[:] = np.nan
-    else:
-        rng = np.random.default_rng(seed)
-        for i, task in enumerate(tasks):
-            for _ in range(epochs_per_task):
-                idx = rng.permutation(len(task.x_train))
-                learner.train_task(task.task_id, task.x_train[idx], task.y_train[idx])
-            for j in range(i + 1):
-                r[i][j] = _evaluate(learner, tasks[j], failures)
-    return RunResult(
-        acc_matrix=r.tolist(),
-        acc=metrics.acc(r),
-        bwt=metrics.bwt(r),
-        forgetting=metrics.forgetting(r),
-        params=params,
-        seconds=time.perf_counter() - t0,
-        task1_acc_after_task1=float(r[0][0]),
-        check_failures=failures,
-    )
+    got: dict[tuple[int, int], np.ndarray] = {}
+    test_x = [t.x_test.copy() for t in tasks]
+    for x in test_x:
+        x.setflags(write=False)
+
+    def emit(i: int, j: int, logits: np.ndarray) -> None:
+        got[(i, j)] = logits
+
+    report = train_and_predict(
+        learner_factory, lambda i: (tasks[i].x_train, tasks[i].y_train), test_x, condition, seed,
+        epochs_per_task=epochs_per_task, n_classes=tasks[0].n_classes,
+        max_params=limits.max_params, emit=emit,
+    )  # fmt: skip
+
+    def preds(i: int, j: int) -> np.ndarray | str:
+        return got.get((i, j), "no predictions were produced")
+
+    return evaluate(
+        preds, [t.y_test for t in tasks], tasks[0].n_classes, params=report.params,
+        seconds=time.perf_counter() - t0, failures=report.failures, max_params=limits.max_params,
+    )  # fmt: skip
