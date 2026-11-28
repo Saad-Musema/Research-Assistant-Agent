@@ -123,7 +123,7 @@ export default function AskPage() {
     getHealth().then(
       (h) => {
         if (!cancelled && h.active_run_id && h.active_kind === "experiment") {
-          router.replace(`/experiments/live?run=${encodeURIComponent(h.active_run_id)}`);
+          router.replace(`/experiments/${encodeURIComponent(h.active_experiment_id ?? "live")}?run=${encodeURIComponent(h.active_run_id)}`);
         } else if (!cancelled && h.active_run_id) {
           setNotice("A run is in progress. Showing it live.");
           const kind = h.active_kind === "plan" ? "plan" : "ask";
@@ -159,7 +159,7 @@ export default function AskPage() {
         try {
           const h = await getHealth();
           if (h.active_run_id && h.active_kind === "experiment") {
-            router.push(`/experiments/live?run=${encodeURIComponent(h.active_run_id)}`);
+            router.push(`/experiments/${encodeURIComponent(h.active_experiment_id ?? "live")}?run=${encodeURIComponent(h.active_run_id)}`);
           } else if (h.active_run_id) {
             const kind = h.active_kind === "plan" ? "plan" : "ask";
             setMode(kind);

@@ -9,6 +9,7 @@ const fixture = {
   active_run_id: null,
   active_kind: null,
   active_plan_id: null,
+  active_experiment_id: null,
   experiments_ready: true,
 } satisfies Health;
 

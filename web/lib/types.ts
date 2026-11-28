@@ -237,6 +237,7 @@ export interface Health {
   active_run_id: string | null;
   active_kind?: "ask" | "plan" | "experiment" | null;
   active_plan_id?: string | null;
+  active_experiment_id?: string | null;
   /** False when the experiment environment (experiments/.venv, MNIST) is not set up. */
   experiments_ready?: boolean;
 }
