@@ -8,7 +8,6 @@
   (literal (param "PYTHON_APP")))
 (allow signal (target self))
 (allow sysctl-read)
-(allow ipc-posix-shm)
 
 ; no network of any kind
 (deny network*)
