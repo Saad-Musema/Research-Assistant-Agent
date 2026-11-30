@@ -120,6 +120,18 @@ export type HandoffStep = StepBase & {
   input: AgentTask;
   output: AgentResult;
 };
+export interface ExperimentTask {
+  task: "spec" | "write_regions" | "fix" | "judge";
+  direction?: string;
+  problems?: string[];
+}
+// Experimenter and Results Critic handoffs: the output is the spec, region line counts or the
+// judgement, depending on the task.
+export type ExperimentHandoffStep = StepBase & {
+  kind: "handoff";
+  input: ExperimentTask;
+  output: Record<string, unknown>;
+};
 export type LlmStep = StepBase & {
   kind: "llm";
   input: Message[];
@@ -149,6 +161,7 @@ export type ErrorStep = StepBase & {
 export type Step =
   | PlanStep
   | HandoffStep
+  | ExperimentHandoffStep
   | LlmStep
   | ToolStep
   | CritiqueStep

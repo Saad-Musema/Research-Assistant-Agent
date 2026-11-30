@@ -3,7 +3,10 @@ import type {
   AgentTask,
   Brief,
   Critique,
+  ExperimentHandoffStep,
   ExperimentRecord,
+  ExperimentTask,
+  HandoffStep,
   Plan,
   ResearchPlan,
   Step,
@@ -271,10 +274,14 @@ function build(
 ): TaskView {
   const work = steps.filter((s) => s.kind === "llm" || s.kind === "tool");
   const handoff = closer && closer.kind === "handoff" ? closer : null;
+  // Crew handoffs carry an AgentTask/AgentResult; experiment handoffs carry a task name.
+  const crew = handoff && isCrewHandoff(handoff) ? handoff : null;
   const planStep = closer && closer.kind === "plan" ? closer : null;
   const errStep = steps.find((s) => s.kind === "error");
-  const agent: AgentKey = handoff
-    ? asAgent(handoff.input.agent)
+  const agent: AgentKey = crew
+    ? asAgent(crew.input.agent)
+    : handoff
+      ? asAgent(handoff.agent)
     : planStep
       ? "planner"
       : steps.length
@@ -299,14 +306,14 @@ function build(
 
   let status: TaskStatus = "running";
   let error: string | null = null;
-  if (handoff) {
-    const r = handoff.output;
+  if (crew) {
+    const r = crew.output;
     if (r.error) {
       status = "error";
       error = r.error;
     } else if (/^stopped/i.test(r.summary)) status = "stopped";
     else status = "done";
-  } else if (planStep || finished) status = "done";
+  } else if (handoff || planStep || finished) status = "done";
   if (errStep && errStep.kind === "error") {
     status = "error";
     error = errStep.output.error;
@@ -329,7 +336,7 @@ function build(
     agent,
     status,
     instruction: handoff
-      ? handoff.input.instruction.replace(/\s*Gather evidence; cite E-ids\.?\s*$/, "")
+      ? handoffInstruction(handoff)
       : planStep
         ? "Break the question into sub-questions and route each one"
         : agent === "strategist"
@@ -343,14 +350,18 @@ function build(
                 : agent === "results_critic"
                   ? "Judge the numbers against the hypothesis"
                   : liveInstruction,
-    summary: handoff ? humanSummary(handoff.output.summary) : null,
-    task: handoff ? handoff.input : null,
-    result: handoff ? handoff.output : null,
+    summary: crew
+      ? humanSummary(crew.output.summary)
+      : handoff
+        ? experimentHandoffSummary(handoff as ExperimentHandoffStep)
+        : null,
+    task: crew ? crew.input : null,
+    result: crew ? crew.output : null,
     plan: planStep ? planStep.output : null,
     steps: work,
     searches,
     passagesRead: passages,
-    evidenceCount: handoff ? handoff.output.evidence_ids.length : 0,
+    evidenceCount: crew ? crew.output.evidence_ids.length : 0,
     modelCalls,
     tokens,
     elapsedMs: wall(all),
@@ -409,7 +420,7 @@ export function groupTasks(steps: Step[]): RunView {
       continue;
     }
     if (s.kind === "handoff") {
-      const a = s.input.agent;
+      const a = isCrewHandoff(s) ? s.input.agent : s.agent;
       if ((a === "librarian" || a === "scout") && wroteOrChecked) {
         round += 1;
         wroteOrChecked = false;
@@ -511,4 +522,46 @@ export function groupSources(brief: Brief): SourceGroup[] {
 const ARXIV_ID = /^\d{4}\.\d{4,5}(v\d+)?$/;
 export function arxivUrl(docId: string): string | null {
   return ARXIV_ID.test(docId) ? `https://arxiv.org/abs/${docId}` : null;
+}
+
+
+const EXPERIMENT_TASK_TEXT: Record<ExperimentTask["task"], string> = {
+  spec: "Turn the hypothesis into an experiment spec",
+  write_regions: "Write the model and training code",
+  fix: "Fix the code after the sandbox rejected it",
+  judge: "Judge the numbers against the hypothesis",
+};
+
+/** One readable line for any handoff, crew task or experiment task. */
+export function handoffInstruction(step: HandoffStep | ExperimentHandoffStep): string {
+  const input = step.input as Partial<AgentTask & ExperimentTask>;
+  if (typeof input.instruction === "string")
+    return input.instruction.replace(/\s*Gather evidence; cite E-ids\.?\s*$/, "");
+  if (input.task && input.task in EXPERIMENT_TASK_TEXT) {
+    const base = EXPERIMENT_TASK_TEXT[input.task];
+    const first = input.problems?.[0];
+    return first ? `${base}: ${first}` : base;
+  }
+  return "";
+}
+
+function isCrewHandoff(step: HandoffStep | ExperimentHandoffStep): step is HandoffStep {
+  return typeof (step.input as Partial<AgentTask>).instruction === "string";
+}
+
+function experimentHandoffSummary(step: ExperimentHandoffStep): string | null {
+  const o = step.output ?? {};
+  switch (step.input.task) {
+    case "spec": {
+      const conds = Array.isArray(o.conditions) ? o.conditions.length : 0;
+      return `${String(o.backend ?? "")} on ${String(o.benchmark ?? "").replace("_", " ")}, ${conds} conditions`;
+    }
+    case "write_regions":
+    case "fix":
+      return `model ${Number(o.model ?? 0)} lines, train_task ${Number(o.train_task ?? 0)} lines`;
+    case "judge":
+      return typeof o.verdict === "string" ? `Verdict: ${o.verdict}` : null;
+    default:
+      return null;
+  }
 }
