@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from experiments_harness.parent import FULL_SEEDS
+
 from research_agent.config import Settings
 from research_agent.crew.base import Budget, BudgetExceeded
 from research_agent.crew.plan_messages import Direction, ResearchPlan
@@ -16,6 +18,7 @@ from research_agent.experiments.experimenter import (
     load_skeleton,
 )
 from research_agent.experiments.results_critic import (
+    CAVEAT,
     ResultsCritic,
     fmt,
     summarise,
@@ -39,10 +42,9 @@ log = logging.getLogger(__name__)
 
 MAX_LLM_CALLS = 8
 MAX_FIXES = 2
-SEEDS = 3
+SEEDS = len(FULL_SEEDS)
 SMOKE_S_PER_CONDITION = 60.0
 ESTIMATE_MARGIN = 1.2
-CAVEAT = "3 seeds, low statistical power"
 UNCHECKED_TEXT = "not checked against the hypothesis: {}"
 UNCHECKED_REASON = "not ingested: hypothesis check not run"
 # a structured call is one call plus at most one repair
@@ -464,5 +466,5 @@ class ExperimentRunner:
             f"## Results ({spec.primary_metric}, mean ± sample std over seeds)\n\n"
             + "\n".join(rows)
             + f"\n\n## Verdict: {rec.verdict}\n\n{rec.verdict_text or ''}\n\n"
-            f"Caveats: {CAVEAT}; small models; one benchmark.\n"
+            f"Caveats: {CAVEAT.rstrip('.')}; small models; one benchmark.\n"
         )
