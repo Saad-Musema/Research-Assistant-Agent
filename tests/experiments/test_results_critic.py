@@ -116,7 +116,7 @@ _REGIONS = {"model": "def build_net(): ...", "train_task": "def train_epoch(): .
 
 
 def test_verdict_rule_overrides_model() -> None:
-    reply = {"verdict": "supported", "verdict_text": "It worked.", "code_matches_hypothesis": True}
+    reply = {"verdict": "supported", "verdict_text": "It worked.", "code_matches_hypothesis": True, "spec_matches_hypothesis": True}
     critic, llm, budget = _critic(reply)
     j = critic.judge(_direction(), _spec(), _REGIONS, _summary(0.05, False))
     assert j.verdict == "inconclusive"
@@ -125,7 +125,7 @@ def test_verdict_rule_overrides_model() -> None:
 
 
 def test_opposite_sign_refuted_only_if_clear() -> None:
-    reply = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": True}
+    reply = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": True, "spec_matches_hypothesis": True}
     c1, _, _ = _critic(reply)
     not_clear = c1.judge(_direction(), _spec(), _REGIONS, _summary(-0.05, False))
     assert not_clear.verdict == "inconclusive"
@@ -135,20 +135,20 @@ def test_opposite_sign_refuted_only_if_clear() -> None:
 
 def test_expected_direction_lower_for_forgetting() -> None:
     spec = _spec(metric="forgetting", direction="lower")
-    reply = {"verdict": "refuted", "verdict_text": "t", "code_matches_hypothesis": True}
+    reply = {"verdict": "refuted", "verdict_text": "t", "code_matches_hypothesis": True, "spec_matches_hypothesis": True}
     critic, _, _ = _critic(reply)
     assert critic.judge(_direction(), spec, _REGIONS, _summary(-0.2, True)).verdict == "supported"
 
 
 def test_code_mismatch_marks_invalid_flag() -> None:
-    reply = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": False}
+    reply = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": False, "spec_matches_hypothesis": True}
     critic, _, _ = _critic(reply)
     j = critic.judge(_direction(), _spec(), _REGIONS, _summary(0.05, True))
     assert j.code_matches_hypothesis is False
 
 
 def test_budget_counts_every_call() -> None:
-    ok = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": True}
+    ok = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": True, "spec_matches_hypothesis": True}
     llm = FakeLLM([fake_text("garbage"), fake_text(json.dumps(ok))])
     budget = Budget(2, 5)
     critic = ResultsCritic(llm, RunRecorder("q", {}), budget, 0.2)

@@ -26,12 +26,15 @@ class Judgement(BaseModel):
     verdict: ExperimentVerdict
     verdict_text: str
     code_matches_hypothesis: bool
+    spec_matches_hypothesis: bool
 
 
 class _JudgeOut(BaseModel):
     verdict: ExperimentVerdict
     verdict_text: str
-    code_matches_hypothesis: bool = True
+    # required: a reply that omits either check must not pass as a positive one
+    code_matches_hypothesis: bool
+    spec_matches_hypothesis: bool
 
 
 def _finite(v: float | None) -> bool:
@@ -184,6 +187,7 @@ class ResultsCritic:
             verdict=verdict,
             verdict_text=f"{text} {CAVEAT}".strip(),
             code_matches_hypothesis=out.code_matches_hypothesis,
+            spec_matches_hypothesis=out.spec_matches_hypothesis,
         )
 
 

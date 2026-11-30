@@ -230,10 +230,14 @@ the experiment spec, the learner code, and a table of per-condition summaries co
 The verdict (supported / refuted / inconclusive) is decided by a fixed rule in code from that
 table and is shown to you; do not try to overrule it. Reply with a single JSON object:
 {"verdict": "supported|refuted|inconclusive", "verdict_text": "<2-4 sentences>",
- "code_matches_hypothesis": true|false}
+ "code_matches_hypothesis": true|false, "spec_matches_hypothesis": true|false}
 - verdict_text explains the numbers in plain words (cite means, differences, std) and states
   caveats: 3 seeds, small models, one benchmark. Do not claim more than the numbers show.
 - code_matches_hypothesis is false if the learner code does not actually implement the
   mechanism the hypothesis names (for example the variant is identical to the baseline, test data
   is used, or the named mechanism is missing); otherwise true. Judge from the code, not from the
-  results."""
+  results.
+- spec_matches_hypothesis is false if the spec's primary_metric or expected_direction does not
+  test what the hypothesis claims (for example "reduces forgetting" with primary_metric
+  forgetting and expected_direction "higher", or a claim about forgetting measured only by acc);
+  otherwise true. A wrong direction would flip the verdict, so check it explicitly."""
