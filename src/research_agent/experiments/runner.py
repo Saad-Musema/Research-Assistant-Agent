@@ -209,7 +209,9 @@ class ExperimentRunner:
             rec.fix_attempts += 1
             self._set(st, "fixing")
             with rcd.span("handoff", "experimenter", {"task": "fix", "problems": problems}) as h:
-                st.regions = st.experimenter.fix_regions(rec.spec, st.regions, problems, tb)
+                st.regions = st.experimenter.fix_regions(
+                    rec.spec, st.regions, problems, tb, attempt=rec.fix_attempts
+                )
                 h.output = {k: len(v.splitlines()) for k, v in st.regions.items()}
 
         self._check_time(st)

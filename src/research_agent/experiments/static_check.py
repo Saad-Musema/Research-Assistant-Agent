@@ -5,7 +5,7 @@ import ast
 from collections import Counter
 from typing import Literal
 
-from research_agent.experiments.splice import region_bodies
+from research_agent.experiments.splice import region_bodies, splice
 
 MAX_LINES = 300
 _COMMON = {"numpy", "math", "functools", "dataclasses", "typing"}
@@ -196,6 +196,46 @@ def _top_level_bindings(tree: ast.Module) -> Counter[str]:
     return out
 
 
+SAFE_METHOD_DEFS = frozenset({"__init__", "__call__"})
+
+
+def _safe_dunders(tree: ast.Module) -> set[int]:
+    """Nodes whose dunder name is harmless: `__init__`/`__call__` defined directly in a class
+    body, and the exact call `super().__init__(...)` that torch modules need."""
+    safe: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            safe.update(
+                id(s)
+                for s in node.body
+                if isinstance(s, ast.FunctionDef) and s.name in SAFE_METHOD_DEFS
+            )
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr == "__init__"
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "super"
+            and not node.value.args
+            and not node.value.keywords
+        ):
+            safe.add(id(node))
+    return safe
+
+
+def _import_targets(stmts: list[ast.stmt]) -> dict[str, str]:
+    """Bound name -> fully qualified module or object for top-level import statements."""
+    out: dict[str, str] = {}
+    for stmt in stmts:
+        if isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                out[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(stmt, ast.ImportFrom) and not stmt.level:
+            for a in stmt.names:
+                out[a.asname or a.name] = f"{stmt.module}.{a.name}"
+    return out
+
+
 def _fixed_names(source: str, region_tree: ast.Module) -> set[str]:
     """Module-level names the fixed template binds (imports, the learner class, build)."""
     try:
@@ -260,10 +300,23 @@ def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str
         if item not in problems:
             problems.append(item)
 
+    template_imports: dict[str, str] = {}
+    if bodies:
+        try:
+            # The template's own imports, with the agent regions emptied out.
+            blank = splice(source, {name: "pass" for name in bodies})  # type: ignore[misc]
+            template_imports = _import_targets(ast.parse(blank).body)
+        except (SyntaxError, ValueError):
+            pass
     for stmt in tree.body:
         if bodies:
+            same = _import_targets([stmt])
             for name in sorted(set(_top_level_bindings(ast.Module([stmt], []))) & fixed):
+                # Re-importing the very module the template already binds changes nothing.
+                if name in same and template_imports.get(name) == same[name]:
+                    continue
                 add(stmt.lineno, f"rebinding template name {name!r} is not allowed")
+    safe = _safe_dunders(tree)
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Import):
@@ -282,7 +335,7 @@ def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str
         for ident in _identifiers(node):
             if _forbidden(ident):
                 add(line, f"use of {ident!r} is not allowed")
-            elif _private(ident):
+            elif _private(ident) and id(node) not in safe:
                 add(line, f"names starting with '_' are not allowed ({ident!r})")
         for ann in _annotations(node):
             for sub in ast.walk(ann):

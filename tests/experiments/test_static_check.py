@@ -196,3 +196,41 @@ def test_line_cap_counts_only_agent_regions_when_markers_present() -> None:
     body = "\n".join("x = 1" for _ in range(301))
     src = f"# --- AGENT: model ---\n{body}\n# --- AGENT: model end ---\n"
     assert any("300" in p for p in static_check(src, "torch"))
+
+
+def _regions(model: str) -> str:
+    from research_agent.experiments.experimenter import load_skeleton
+    from research_agent.experiments.splice import splice
+
+    return splice(load_skeleton("torch"), {"model": model})
+
+
+def test_class_init_call_and_super_init_are_allowed() -> None:
+    code = (
+        "class Block(torch.nn.Module):\n"
+        "    def __init__(self, d):\n"
+        "        super().__init__()\n"
+        "        self.lin = torch.nn.Linear(d, d)\n"
+        "    def __call__(self, x):\n"
+        "        return self.lin(x)\n"
+    )
+    assert not [p for p in static_check(_regions(code), "torch") if "'_'" in p]
+
+
+def test_reimporting_the_same_template_module_is_allowed() -> None:
+    assert not [p for p in static_check(_regions("import torch\n"), "torch") if "rebinding" in p]
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import numpy as torch\n",
+        "def __init__():\n    return 1\n",
+        "class A:\n    def __getattr__(self, n):\n        return n\n",
+        "x = torch.nn.Module.__init__\n",
+        "y = super().__class__\n",
+        "class A:\n    def f(self):\n        return super(A, self).__init__()\n",
+    ],
+)
+def test_other_dunders_and_rebinding_still_rejected(snippet: str) -> None:
+    assert static_check(_regions(snippet), "torch")

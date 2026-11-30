@@ -31,6 +31,8 @@ def harness_src_dir() -> Path:
         if (root / _HARNESS_REL / "experiments_harness").is_dir():
             return (root / _HARNESS_REL).resolve()
     raise FileNotFoundError(f"{_HARNESS_REL} not found; run from the project folder")
+
+
 _FENCE = re.compile(r"^```[a-zA-Z]*\n(.*?)\n?```\s*$", re.DOTALL)
 
 
@@ -106,8 +108,14 @@ class Experimenter:
         regions: dict[str, str],
         problems: list[str],
         traceback: str | None,
+        attempt: int = 1,
     ) -> dict[str, str]:
+        # The attempt line keeps each fix prompt distinct, so a cached failing fix is never reused.
+        header = f"Fix attempt {attempt}."
+        if attempt > 1:
+            header += " Your previous fix still failed; change the approach, do not repeat it."
         parts = [
+            header,
             f"Experiment spec:\n{spec.model_dump_json(indent=2)}",
             f"Region model:\n{regions.get('model', '')}",
             f"Region train_task:\n{regions.get('train_task', '')}",

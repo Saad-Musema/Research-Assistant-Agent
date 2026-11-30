@@ -22,8 +22,17 @@ from research_agent.trace.recorder import RunRecorder
 
 def _direction() -> Direction:
     return Direction(
-        id="d1", title="EWC on PC", summary="s", hypothesis="h", falsifying_experiment="f",
-        smallest_experiment="m", baselines=[], metrics=[], ablations=[], confounds=[], eids=[],
+        id="d1",
+        title="EWC on PC",
+        summary="s",
+        hypothesis="h",
+        falsifying_experiment="f",
+        smallest_experiment="m",
+        baselines=[],
+        metrics=[],
+        ablations=[],
+        confounds=[],
+        eids=[],
     )
 
 
@@ -144,9 +153,7 @@ def test_skeletons_keep_os_and_sys_out_of_region_scope() -> None:
             if isinstance(n, (ast.Import, ast.ImportFrom))
             for a in n.names
         }
-        roots = {
-            (n.module or "").split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom)
-        }
+        roots = {(n.module or "").split(".")[0] for n in tree.body if isinstance(n, ast.ImportFrom)}
         assert not {"os", "sys", "importlib", "builtins"} & (imported | roots), backend
 
 
@@ -199,3 +206,17 @@ def test_skeleton_found_from_project_cwd_when_installed_elsewhere(
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError):
         experimenter.harness_src_dir()
+
+
+def test_fix_prompts_differ_per_attempt_so_cache_cannot_repeat_a_failed_fix() -> None:
+    seen: list[str] = []
+
+    def reply(messages: list[Any]) -> Any:
+        seen.append(messages[-1].content)
+        return fake_text(json.dumps({"model": "x = 1", "train_task": "y = 2"}))
+
+    exp = Experimenter(FakeLLM([reply, reply]), RunRecorder("q", {}), Budget(10, 10), 0.2)
+    exp.fix_regions(_spec(), {"model": "a", "train_task": "b"}, ["p"], None, attempt=1)
+    exp.fix_regions(_spec(), {"model": "a", "train_task": "b"}, ["p"], None, attempt=2)
+    assert seen[0] != seen[1]
+    assert "Fix attempt 2" in seen[1] and "do not repeat" in seen[1]
