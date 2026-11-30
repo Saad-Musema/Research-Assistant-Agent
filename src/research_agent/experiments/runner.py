@@ -15,7 +15,12 @@ from research_agent.experiments.experimenter import (
     Experimenter,
     load_skeleton,
 )
-from research_agent.experiments.results_critic import ResultsCritic, decide_verdict, summarise
+from research_agent.experiments.results_critic import (
+    ResultsCritic,
+    decide_verdict,
+    fmt,
+    summarise,
+)
 from research_agent.experiments.sandbox import Launcher, LaunchResult, Mode
 from research_agent.experiments.spec import (
     ExperimentRecord,
@@ -412,12 +417,15 @@ class ExperimentRunner:
     def _summary_md(st: _State) -> str:
         rec, spec, d = st.record, st.record.spec, st.direction
         rows = [
-            "| condition | mean ± std | n | diff vs baseline | clear |",
-            "|---|---|---|---|---|",
+            "| condition | mean ± std | n | diff vs baseline | clear | ACC | learning acc |",
+            "|---|---|---|---|---|---|---|",
         ]
         for s in rec.summary:
             diff = "-" if s.diff_vs_baseline is None else f"{s.diff_vs_baseline:+.4f}"
-            rows.append(f"| {s.name} | {s.mean:.4f} ± {s.std:.4f} | {s.n} | {diff} | {s.clear} |")
+            rows.append(
+                f"| {s.name} | {s.mean:.4f} ± {s.std:.4f} | {s.n} | {diff} | {s.clear} | "
+                f"{fmt(s.acc_mean)} | {fmt(s.learning_acc_mean)} |"
+            )
         conds = "\n".join(
             f"- {c.name}{' (baseline)' if c.is_baseline else ''}: {c.params}"
             for c in spec.conditions

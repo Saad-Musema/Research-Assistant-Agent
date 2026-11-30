@@ -156,3 +156,60 @@ def test_budget_counts_every_call() -> None:
     assert budget.llm_calls == 2
     with pytest.raises(BudgetExceeded):
         critic.judge(_direction(), _spec(), _REGIONS, _summary(0.05, True))
+
+
+def _cl_run(name: str, seed: int, diag: list[float], last: list[float]) -> RunResultOut:
+    n = len(diag)
+    m = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(i + 1):
+            m[i][j] = last[j] if i == n - 1 else diag[j]
+    forgetting = sum(max(m[k][j] for k in range(j, n - 1)) - last[j] for j in range(n - 1))
+    bwt = sum(last[j] - diag[j] for j in range(n - 1)) / (n - 1)
+    return RunResultOut(condition=name, seed=seed, acc_matrix=m, acc=sum(last) / n,
+                        bwt=bwt, forgetting=forgetting / (n - 1))  # fmt: skip
+
+
+def test_frozen_variant_cannot_support_a_forgetting_hypothesis() -> None:
+    res = []
+    for s, e in enumerate((0.0, 0.01, -0.01)):
+        res.append(_cl_run("base", s, [1.0] * 5, [0.5 + e] * 4 + [1.0]))
+        # learns task 1, then stops: no forgetting, same ACC, no plasticity
+        res.append(_cl_run("v0", s, [1.0] + [0.5 + e] * 4, [1.0] + [0.5 + e] * 4))
+    for metric, direction in (("forgetting", "lower"), ("bwt", "higher")):
+        spec = _spec(metric=metric, direction=direction)
+        summary = summarise(res, spec)
+        var = summary[1]
+        assert var.clear is False and var.note and "plasticity" in var.note
+        assert var.acc_mean == pytest.approx(summary[0].acc_mean)
+        assert decide_verdict(summary, spec) == "inconclusive"
+
+
+def test_plastic_variant_can_support_a_forgetting_hypothesis() -> None:
+    res = []
+    for s, e in enumerate((0.0, 0.01, -0.01)):
+        res.append(_cl_run("base", s, [1.0] * 5, [0.5 + e] * 4 + [1.0]))
+        res.append(_cl_run("v0", s, [0.99] * 5, [0.9 + e] * 4 + [0.99]))
+    spec = _spec(metric="forgetting", direction="lower")
+    summary = summarise(res, spec)
+    assert summary[1].clear is True and summary[1].note is None
+    assert decide_verdict(summary, spec) == "supported"
+
+
+def test_deterministic_tiny_difference_is_not_clear() -> None:
+    res = _results("acc", base=[0.8, 0.8, 0.8], v0=[0.801, 0.801, 0.801])
+    assert summarise(res, _spec())[1].clear is False
+
+
+def test_verdict_text_names_the_plasticity_trade() -> None:
+    res = []
+    for s, e in enumerate((0.0, 0.01, -0.01)):
+        res.append(_cl_run("base", s, [1.0] * 5, [0.5 + e] * 4 + [1.0]))
+        res.append(_cl_run("v0", s, [1.0] + [0.5 + e] * 4, [1.0] + [0.5 + e] * 4))
+    spec = _spec(metric="forgetting", direction="lower")
+    reply = {"verdict": "supported", "verdict_text": "t", "code_matches_hypothesis": True,
+             "spec_matches_hypothesis": True}  # fmt: skip
+    critic, llm, _ = _critic(reply)
+    j = critic.judge(_direction(), spec, _REGIONS, summarise(res, spec))
+    assert j.verdict == "inconclusive" and "traded plasticity for retention" in j.verdict_text
+    assert "learning acc" in llm.calls[0][-1].content
