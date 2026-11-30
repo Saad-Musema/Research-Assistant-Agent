@@ -453,3 +453,5 @@ def test_end_to_end_real_sandbox_torch_split_mnist(tmp_path: Path) -> None:
     assert rec.status == "done", rec.reason
     assert rec.verdict in ("supported", "refuted", "inconclusive")
     assert len(rec.results) == 6 and wall < 300
+    assert rec.reason is None and env.db.get_doc(rec.experiment_id) is not None
+    assert env.recorder.run().steps[-1].kind == "final"
