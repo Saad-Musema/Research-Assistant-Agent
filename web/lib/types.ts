@@ -383,6 +383,9 @@ export interface ConditionSummary {
   n: number;
   diff_vs_baseline: number | null;
   clear: boolean | null;
+  acc_mean?: number | null;
+  learning_acc_mean?: number | null;
+  note?: string | null;
 }
 
 export interface ExperimentRecord {

@@ -149,6 +149,7 @@ function ConditionTable({ record }: { record: ExperimentDetail }) {
                   ) : (
                     <span className="text-muted">No</span>
                   )}
+                  {s?.note && <span className="mt-1 block text-[12px] text-warn">{s.note}</span>}
                 </td>
                 {others.map((m: MetricKey) => (
                   <td key={m} className="px-3 py-3 text-right align-top tabular-nums text-muted">
@@ -162,7 +163,8 @@ function ConditionTable({ record }: { record: ExperimentDetail }) {
       </table>
       <p className="mt-3 text-xs leading-relaxed text-muted">
         Std is the sample standard deviation over seeds. A difference is clear when it exceeds twice the larger
-        standard deviation of the two conditions.
+        standard deviation of the two conditions. For forgetting and backward transfer, a variant only counts if
+        its final and learning accuracy stay within 0.05 of the baseline.
       </p>
     </div>
   );
