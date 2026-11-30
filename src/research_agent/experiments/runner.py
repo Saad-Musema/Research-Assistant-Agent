@@ -17,7 +17,6 @@ from research_agent.experiments.experimenter import (
 )
 from research_agent.experiments.results_critic import (
     ResultsCritic,
-    decide_verdict,
     fmt,
     summarise,
 )
@@ -26,7 +25,6 @@ from research_agent.experiments.spec import (
     ExperimentRecord,
     ExperimentSpec,
     ExperimentStatus,
-    ExperimentVerdict,
     RunResultOut,
 )
 from research_agent.experiments.splice import SpliceError, splice
@@ -45,7 +43,11 @@ SEEDS = 3
 SMOKE_S_PER_CONDITION = 60.0
 ESTIMATE_MARGIN = 1.2
 CAVEAT = "3 seeds, low statistical power"
-BUDGET_SKIP_TEXT = "judge skipped: budget exhausted"
+UNCHECKED_TEXT = "not checked against the hypothesis: {}"
+UNCHECKED_REASON = "not ingested: hypothesis check not run"
+# a structured call is one call plus at most one repair
+CALLS_PER_STEP = 2
+JUDGE_RESERVE = CALLS_PER_STEP
 REASON_CHARS = 600
 
 
@@ -194,6 +196,14 @@ class ExperimentRunner:
                 break
             if rec.fix_attempts >= MAX_FIXES:
                 raise _Halt("failed", self._brief("; ".join(problems)))
+            if self._calls_left(st) - CALLS_PER_STEP < JUDGE_RESERVE:
+                raise _Halt(
+                    "failed",
+                    self._brief(
+                        "budget exhausted: a fix would leave too few calls for the hypothesis "
+                        f"check; last problems: {'; '.join(problems)}"
+                    ),
+                )
             rec.fix_attempts += 1
             self._set(st, "fixing")
             with rcd.span("handoff", "experimenter", {"task": "fix", "problems": problems}) as h:
@@ -294,11 +304,9 @@ class ExperimentRunner:
     def _judge(self, st: _State) -> None:
         rec = st.record
         self._set(st, "judging")
-        code_verdict = decide_verdict(rec.summary, rec.spec)
-        verdict: ExperimentVerdict = code_verdict
-        text: str | None = None
-        if st.budget.max_llm_calls - st.budget.llm_calls < 1:
-            text = BUDGET_SKIP_TEXT
+        skipped: str | None = None
+        if self._calls_left(st) < 1:
+            skipped = "budget exhausted"
         else:
             try:
                 with st.recorder.span(
@@ -307,18 +315,25 @@ class ExperimentRunner:
                     j = st.critic.judge(st.direction, rec.spec, st.regions, rec.summary)
                     h.output = j
             except BudgetExceeded:
-                text = BUDGET_SKIP_TEXT
+                skipped = "budget exhausted"
             except ReplayMiss:
                 raise
             except LLMError as e:
-                text = f"judge skipped: {e}"
-            else:
-                verdict, text = j.verdict, j.verdict_text
-                rec.code_matches_hypothesis = j.code_matches_hypothesis
-        rec.verdict_text = text
-        if rec.code_matches_hypothesis is False:
+                skipped = self._brief(f"judge error: {e}")
+        if skipped is not None:
+            # an unchecked result is kept for the user but never becomes citable evidence
+            rec.code_matches_hypothesis = None
+            rec.verdict_text = UNCHECKED_TEXT.format(skipped)
+            rec.verdict = "inconclusive"
+            self._finish(st, "done", UNCHECKED_REASON, ingest=False)
+            return
+        rec.verdict_text = j.verdict_text
+        rec.code_matches_hypothesis = j.code_matches_hypothesis
+        if not j.code_matches_hypothesis:
             raise _Halt("invalid", "code does not test the hypothesis")
-        rec.verdict = verdict
+        if not j.spec_matches_hypothesis:
+            raise _Halt("invalid", "spec metric or direction does not test the hypothesis")
+        rec.verdict = j.verdict
         self._finish(st, "done", None)
 
     # --- helpers ------------------------------------------------------------------------
@@ -367,6 +382,10 @@ class ExperimentRunner:
         return hashlib.sha256(lock.read_bytes()).hexdigest()
 
     @staticmethod
+    def _calls_left(st: _State) -> int:
+        return st.budget.max_llm_calls - st.budget.llm_calls
+
+    @staticmethod
     def _brief(text: str) -> str:
         return text if len(text) <= REASON_CHARS else text[:REASON_CHARS] + "..."
 
@@ -378,18 +397,14 @@ class ExperimentRunner:
         st.record.status = status
         self._save(st)
 
-    def _finish(self, st: _State, status: ExperimentStatus, reason: str | None) -> None:
+    def _finish(
+        self, st: _State, status: ExperimentStatus, reason: str | None, ingest: bool = True
+    ) -> None:
         rec = st.record
         rec.status = status
         rec.reason = reason
         if status != "done":
             rec.verdict = None
-        if status == "done":
-            try:
-                self._ingest(st)
-            except Exception as e:  # noqa: BLE001  a finished result must survive an ingest failure
-                log.warning("ingesting %s failed: %s", rec.experiment_id, e)
-                rec.reason = f"not ingested: {type(e).__name__}: {e}"
         self._save(st)
         outcome: ExperimentOutcome = "failed" if status == "failed" else "invalid"
         if status == "done" and rec.verdict:
@@ -400,6 +415,15 @@ class ExperimentRunner:
             )
         except KeyError:
             log.warning("plan %s / direction %s vanished", rec.plan_id, rec.direction_id)
+        # ingest last, so a later failure cannot leave a failed experiment in the library
+        if status == "done" and ingest:
+            try:
+                self._ingest(st)
+            except Exception as e:  # noqa: BLE001  a finished result must survive an ingest failure
+                log.warning("ingesting %s failed: %s", rec.experiment_id, e)
+                rec.reason = f"not ingested: {type(e).__name__}: {e}"
+                self._save(st)
+        st.recorder.record("final", "supervisor", st.direction.title, rec.model_dump(mode="json"))
 
     def _ingest(self, st: _State) -> None:
         rec = st.record

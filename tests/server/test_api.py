@@ -658,6 +658,13 @@ def test_api_experiment_stream_ends_with_experiment_then_done(
     disk = _events(fresh, run_id)
     assert [n for n, _ in disk][-2:] == ["experiment", "done"]
     assert disk[-2][1]["experiment_id"] == exp_id
+    # the run page reads the record from the final step
+    detail_run = client.get(f"/api/runs/{run_id}").json()
+    assert detail_run["running"] is False
+    steps = detail_run["run"]["steps"]
+    assert steps[-1]["kind"] == "final" and steps[-1]["agent"] == "supervisor"
+    assert steps[-1]["output"]["experiment_id"] == exp_id
+    assert steps[-1]["output"]["status"] == "done"
 
     rows = client.get("/api/experiments").json()
     assert len(rows) == 1
