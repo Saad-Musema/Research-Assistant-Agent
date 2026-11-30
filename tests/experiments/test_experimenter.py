@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -182,3 +183,19 @@ def test_budget_counts_every_call_and_stops() -> None:
     with pytest.raises(BudgetExceeded):
         exp.fix_regions(_spec(), {"model": "", "train_task": ""}, ["p"], None)
     assert len(llm.calls) == 2
+
+
+def test_skeleton_found_from_project_cwd_when_installed_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from research_agent.experiments import experimenter
+
+    repo = Path(experimenter.__file__).resolve().parents[3]
+    fake_module = tmp_path / "site-packages" / "research_agent" / "experiments" / "experimenter.py"
+    monkeypatch.setattr(experimenter, "__file__", str(fake_module))
+    monkeypatch.chdir(repo)
+    assert experimenter.harness_src_dir() == (repo / "experiments_harness" / "src").resolve()
+    assert "AGENT: model" in experimenter.load_skeleton("torch")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        experimenter.harness_src_dir()

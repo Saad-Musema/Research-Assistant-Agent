@@ -21,18 +21,22 @@ from research_agent.trace.recorder import RunRecorder
 
 MAX_EXPERIMENT_S = 15 * 60
 TRACEBACK_CHARS = 4000
-SKELETON_DIR = (
-    Path(__file__).resolve().parents[3]
-    / "experiments_harness"
-    / "src"
-    / "experiments_harness"
-    / "skeletons"
-)
+_HARNESS_REL = Path("experiments_harness") / "src"
+
+
+def harness_src_dir() -> Path:
+    """The repo's harness source: next to this module in a source tree, else under the cwd."""
+    # An installed (non-editable) package lives in site-packages, away from the repo.
+    for root in (Path(__file__).resolve().parents[3], Path.cwd()):
+        if (root / _HARNESS_REL / "experiments_harness").is_dir():
+            return (root / _HARNESS_REL).resolve()
+    raise FileNotFoundError(f"{_HARNESS_REL} not found; run from the project folder")
 _FENCE = re.compile(r"^```[a-zA-Z]*\n(.*?)\n?```\s*$", re.DOTALL)
 
 
 def load_skeleton(backend: Literal["fabricpc", "torch"]) -> str:
-    return (SKELETON_DIR / f"{backend}_skeleton.py").read_text(encoding="utf-8")
+    path = harness_src_dir() / "experiments_harness" / "skeletons" / f"{backend}_skeleton.py"
+    return path.read_text(encoding="utf-8")
 
 
 class RegionsOut(BaseModel):

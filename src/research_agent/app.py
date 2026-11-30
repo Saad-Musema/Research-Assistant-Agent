@@ -11,6 +11,7 @@ from research_agent.crew.plan_crew import PlanCrew
 from research_agent.crew.plan_messages import ResearchPlan
 from research_agent.crew.supervisor import Crew
 from research_agent.crew.tools import ToolContext, ToolRegistry, default_registry
+from research_agent.experiments.experimenter import harness_src_dir
 from research_agent.experiments.runner import ExperimentRunner
 from research_agent.experiments.sandbox import Launcher, SandboxExecLauncher
 from research_agent.experiments.spec import ExperimentRecord
@@ -24,7 +25,6 @@ from research_agent.retrieval.retriever import HybridRetriever
 from research_agent.trace.recorder import Run, RunRecorder, Step
 from research_agent.types import DocMeta, Evidence
 
-HARNESS_ROOT = Path(__file__).resolve().parents[2] / "experiments_harness" / "src"
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -236,7 +236,7 @@ def _real_launcher(settings: Settings) -> Launcher:
     mnist = settings.mnist_path
     if not experiments_ready(settings) or mnist is None:
         raise RuntimeError("experiment environment not set up")
-    return SandboxExecLauncher(python, HARNESS_ROOT, mnist)
+    return SandboxExecLauncher(python, harness_src_dir(), mnist)
 
 
 def _source_brief_path(settings: Settings, run_id: str) -> Path:
