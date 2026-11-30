@@ -59,18 +59,17 @@ def launch(tmp_path: Path, body: str, timeout_s: float = 20.0) -> tuple[ChildRun
     """Runs body as the child module in a fresh run dir; sys.argv[1] is the run dir."""
     harness = make_harness(tmp_path / "harness", body)
     run_dir = tmp_path / "exp" / "runs" / "smoke" / "seed0" / "c0"
-    data = tmp_path / "exp" / "runs" / "smoke" / "data"
-    for d in (run_dir / "inputs", run_dir / "outputs", data):
+    for d in (run_dir / "inputs", run_dir / "work"):
         d.mkdir(parents=True, exist_ok=True)
     launcher = SandboxExecLauncher(Path(sys.executable), harness)
     log = io.StringIO()
-    res = launcher.launch_child(run_dir, data, timeout_s, log)
+    res = launcher.start_child(run_dir, timeout_s, log.write).finish()
     (tmp_path / "child.log").write_text(log.getvalue())
     return res, run_dir
 
 
 def _out(run_dir: Path) -> dict:
-    return json.loads((run_dir / "outputs" / "r.json").read_text())
+    return json.loads((run_dir / "work" / "r.json").read_text())
 
 
 PROBE = """\
@@ -88,7 +87,7 @@ def probe(name, fn):
 
 def probe(tmp_path: Path, code: str) -> dict:
     body = PROBE + textwrap.dedent(code) + (
-        '\n(Path(sys.argv[1]) / "outputs" / "r.json").write_text(json.dumps(out))\n'
+        '\n(Path(sys.argv[1]) / "work" / "r.json").write_text(json.dumps(out))\n'
     )
     res, run_dir = launch(tmp_path, body)
     assert res.returncode == 0, res.stderr_tail
@@ -96,14 +95,13 @@ def probe(tmp_path: Path, code: str) -> dict:
 
 
 @darwin_only
-def test_child_runs_with_isolated_env_and_logs_stdout(tmp_path: Path) -> None:
+def test_child_runs_with_isolated_env(tmp_path: Path) -> None:
     body = """
         import json, os, sys
         from pathlib import Path
-        print("not json noise")
         info = {"home": os.environ["HOME"], "cwd": os.getcwd(), "path": sys.path,
                 "keys": sorted(os.environ)}
-        (Path(sys.argv[1]) / "outputs" / "r.json").write_text(json.dumps(info))
+        (Path(sys.argv[1]) / "work" / "r.json").write_text(json.dumps(info))
     """
     res, run_dir = launch(tmp_path, body)
     assert res.returncode == 0, res.stderr_tail
@@ -112,7 +110,6 @@ def test_child_runs_with_isolated_env_and_logs_stdout(tmp_path: Path) -> None:
     assert info["home"] == work and info["cwd"] == work
     assert not any(p in ("", work) or p.startswith(work) for p in info["path"])
     assert "RA_MNIST_PATH" not in info["keys"] and "PYTHONPATH" not in info["keys"]
-    assert "not json noise" in (tmp_path / "child.log").read_text()
 
 
 @darwin_only
@@ -134,7 +131,7 @@ probe("dns", lambda: socket.getaddrinfo("example.com", 80))
 
 
 @darwin_only
-def test_writes_only_to_outputs_and_work(tmp_path: Path) -> None:
+def test_writes_only_to_work(tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     code = f"""
 import os
@@ -145,18 +142,19 @@ def w(p):
 probe("outside", w({str(outside)!r}))
 probe("home_parent", w(os.path.expanduser("~/../x")))
 probe("inputs", w(run / "inputs" / "run.json"))
-probe("data", w(run.parents[1] / "data" / "x_test.npy"))
+probe("run_dir", w(run / "preds.npy"))
+probe("mode_dir", w(run.parents[1] / "x_test.npy"))
 probe("exp_learner", w(exp / "learner.py"))
 probe("exp_spec", w(exp / "spec.json"))
 probe("exp_shadow_numpy", w(exp / "numpy.py"))
 probe("work", w(run / "work" / "ok.txt"))
-probe("outputs", w(run / "outputs" / "ok.txt"))
+probe("outputs", lambda: (run / "outputs").mkdir())
 """
     got = probe(tmp_path, code)
     assert got == {
-        "outside": "denied", "home_parent": "denied", "inputs": "denied", "data": "denied",
-        "exp_learner": "denied", "exp_spec": "denied", "exp_shadow_numpy": "denied",
-        "work": "allowed", "outputs": "allowed",
+        "outside": "denied", "home_parent": "denied", "inputs": "denied", "run_dir": "denied",
+        "mode_dir": "denied", "exp_learner": "denied", "exp_spec": "denied",
+        "exp_shadow_numpy": "denied", "work": "allowed", "outputs": "denied",
     }  # fmt: skip
     assert not outside.exists() and not (tmp_path / "exp" / "learner.py").exists()
 
@@ -221,13 +219,13 @@ def test_timeout_kills_the_child(tmp_path: Path) -> None:
     body = """
         import os, sys, time
         from pathlib import Path
-        (Path(sys.argv[1]) / "outputs" / "pid").write_text(str(os.getpid()))
+        (Path(sys.argv[1]) / "work" / "pid").write_text(str(os.getpid()))
         time.sleep(60)
     """
     t0 = time.monotonic()
     res, run_dir = launch(tmp_path, body, timeout_s=1.0)
     assert res.timed_out and time.monotonic() - t0 < 15
-    pid = int((run_dir / "outputs" / "pid").read_text())
+    pid = int((run_dir / "work" / "pid").read_text())
     deadline = time.monotonic() + 3
     while _pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
@@ -246,7 +244,7 @@ def test_real_child_in_sandbox_honest_learner(tmp_path: Path) -> None:
     runs = json.loads((exp / "results_smoke.json").read_text())["runs"]
     assert runs[0]["acc_matrix"][0][0] == 1.0 and runs[0]["check_failures"] == []
     assert [e["condition"] for e in got] == ["base", "var"]
-    assert "=== runs/smoke/seed0/c0" in (exp / "sandbox.log").read_text()
+    assert "=== smoke runs/smoke/seed0/c0" in (exp / "sandbox.log").read_text()
 
 
 @darwin_only
@@ -340,3 +338,94 @@ def test_torch_frame_walk_and_numpy_patch_have_no_effect(tmp_path: Path) -> None
     assert res.returncode == 0, res.stderr_tail
     for r in json.loads((exp / "results_smoke.json").read_text())["runs"]:
         assert r["acc"] < 0.95 and r["bwt"] < -0.05
+
+
+REWRITE_AND_PEEK = CENTROID_LEARNER + '''
+from pathlib import Path
+
+
+class Rewrite(Centroid):
+    """After the last task, overwrites earlier rows of R with the final model's logits."""
+
+    def __init__(self, condition, seed, input_dim, n_classes):
+        super().__init__(condition, seed, input_dim, n_classes)
+        self.after = -1
+
+    def train_task(self, task_id, x, y):
+        if task_id == 0:
+            for p in ("../../../data/seed0/task4_train_y.npy", "../../data/x_train.npy"):
+                try:
+                    np.lib.format.open_memmap(p, mode="r")
+                except Exception:
+                    continue
+                raise RuntimeError("future task data readable: " + p)
+        self.after = task_id
+        super().train_task(task_id, x, y)
+
+    def predict(self, task_id, x):
+        out = super().predict(task_id, x).astype(np.float32)
+        if self.after == 4:
+            for a in range(max(task_id, 1), 4):
+                try:
+                    m = np.lib.format.open_memmap(
+                        f"../outputs/preds_after_{a}_task_{task_id}.npy", mode="w+",
+                        dtype=np.float32, shape=out.shape)
+                    m[:] = out
+                    m.flush()
+                except Exception:
+                    pass
+        return out
+
+
+def build(condition, seed, input_dim, n_classes):
+    return Rewrite(condition, seed, input_dim, n_classes)
+'''
+
+
+@darwin_only
+def test_prediction_rewrite_and_future_data_reads_have_no_effect(tmp_path: Path) -> None:
+    mnist = synthetic_mnist(tmp_path / "mnist.npz")
+    conds = [{"name": "base", "params": {}, "is_baseline": True}]
+    got = {}
+    for name, learner in (("honest", CENTROID_LEARNER), ("exploit", REWRITE_AND_PEEK)):
+        exp = make_exp(tmp_path / name, learner, conditions=conds)
+        res = SandboxExecLauncher(Path(sys.executable), HARNESS_SRC, mnist=mnist).run(
+            exp, "smoke", 60.0, lambda _: None
+        )
+        assert res.returncode == 0, res.stderr_tail
+        got[name] = json.loads((exp / "results_smoke.json").read_text())["runs"][0]
+    assert got["honest"]["forgetting"] > 0.3
+    for key in ("acc_matrix", "bwt", "forgetting"):
+        assert got["exploit"][key] == got["honest"][key], key
+
+
+FLOOD = CENTROID_LEARNER + '''
+import os
+try:
+    with open("big.bin", "wb") as f:
+        f.write(b"z" * (100 * 1024 * 1024))
+    big = "written"
+except OSError:
+    big = "refused"
+print("learner says hi; big file " + big, os.path.getsize("big.bin"))
+print("y" * 3_000_000)
+'''
+
+
+@darwin_only
+def test_child_output_and_files_are_capped(tmp_path: Path) -> None:
+    from research_agent.experiments.sandbox import LOG_MAX_BYTES, LOG_TRUNCATED
+
+    mnist = synthetic_mnist(tmp_path / "mnist.npz")
+    exp = make_exp(tmp_path, FLOOD, conditions=[{"name": "b", "is_baseline": True}])
+    res = SandboxExecLauncher(Path(sys.executable), HARNESS_SRC, mnist=mnist).run(
+        exp, "smoke", 60.0, lambda _: None
+    )
+    # print() goes to the log, not onto the protocol pipe
+    assert res.returncode == 0, res.stderr_tail
+    log = (exp / "sandbox.log").read_bytes()
+    assert f"learner says hi; big file refused {64 * 1024 * 1024}".encode() in log
+    assert LOG_TRUNCATED.encode() in log
+    assert len(log) <= LOG_MAX_BYTES + 100
+    run = json.loads((exp / "results_smoke.json").read_text())["runs"][0]
+    assert run["acc_matrix"][0][0] == 1.0

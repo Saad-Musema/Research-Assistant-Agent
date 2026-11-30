@@ -56,6 +56,7 @@ def _judge(verdict: str = "supported", matches: bool = True) -> dict[str, Any]:
         "verdict": verdict,
         "verdict_text": "Wide beats plain.",
         "code_matches_hypothesis": matches,
+        "spec_matches_hypothesis": True,
     }
 
 
@@ -308,25 +309,67 @@ def test_rejects_unapproved_direction(tmp_path: Path) -> None:
 
 
 def test_llm_calls_never_exceed_8(tmp_path: Path) -> None:
-    junk = "not json"
-    # spec, code, fix 1 and fix 2 each need a repair call: 8 calls in all, then the loop stops
-    llm = _llm(junk, _spec_dict(), junk, BAD, junk, BAD, junk, BAD, GOOD)
+    llm = _llm(_spec_dict(), BAD, BAD, BAD, GOOD)
     env = Env(tmp_path, llm, FakeLauncher({"smoke": _smoke(), "full": _full()}))
     rec = env.run()
     assert len(llm.calls) <= 8
     assert rec.status == "failed" and rec.fix_attempts == 2
 
 
-def test_budget_exhausted_before_judge_keeps_code_verdict(tmp_path: Path) -> None:
+def test_fix_attempt_not_started_when_it_would_starve_the_judge(tmp_path: Path) -> None:
     junk = "not json"
-    llm = _llm(junk, _spec_dict(), junk, BAD, junk, BAD, junk, GOOD)
+    # spec, code and fix 1 each need a repair: 6 calls; fix 2 could use the judge's last 2
+    llm = _llm(junk, _spec_dict(), junk, BAD, junk, BAD, junk, GOOD, _judge())
     env = Env(tmp_path, llm, FakeLauncher({"smoke": _smoke(), "full": _full()}))
     rec = env.run()
-    assert len(llm.calls) == 8
-    assert rec.status == "done" and rec.verdict == "supported"
-    assert rec.verdict_text == "judge skipped: budget exhausted"
-    assert env.db.get_doc(rec.experiment_id) is not None
-    assert env.plan_direction().experiment_verdict == "supported"
+    assert len(llm.calls) == 6 and rec.fix_attempts == 1
+    assert rec.status == "failed" and rec.reason and rec.reason.startswith("budget exhausted")
+    assert env.db.get_doc(rec.experiment_id) is None
+
+
+def test_judge_error_gives_unchecked_inconclusive_not_ingested(tmp_path: Path) -> None:
+    junk = "not json"
+    llm = _llm(_spec_dict(), GOOD, junk, junk)
+    env = Env(tmp_path, llm, FakeLauncher({"smoke": _smoke(), "full": _full()}))
+    rec = env.run()
+    assert rec.status == "done" and rec.verdict == "inconclusive"
+    assert rec.code_matches_hypothesis is None
+    assert rec.verdict_text and rec.verdict_text.startswith("not checked against the hypothesis: ")
+    assert rec.reason == "not ingested: hypothesis check not run"
+    assert env.db.get_doc(rec.experiment_id) is None
+    assert env.plan_direction().experiment_verdict == "inconclusive"
+
+
+def test_judge_reply_without_checks_is_not_a_pass(tmp_path: Path) -> None:
+    partial = {"verdict": "supported", "verdict_text": "t"}
+    llm = _llm(_spec_dict(), GOOD, partial, partial)
+    env = Env(tmp_path, llm, FakeLauncher({"smoke": _smoke(), "full": _full()}))
+    rec = env.run()
+    assert rec.verdict == "inconclusive" and env.db.get_doc(rec.experiment_id) is None
+
+
+def test_spec_not_testing_hypothesis_marks_invalid(tmp_path: Path) -> None:
+    judge = {**_judge(), "spec_matches_hypothesis": False}
+    llm = _llm(_spec_dict(), GOOD, judge)
+    env = Env(tmp_path, llm, FakeLauncher({"smoke": _smoke(), "full": _full()}))
+    rec = env.run()
+    assert rec.status == "invalid" and rec.reason and "spec" in rec.reason
+    assert env.db.get_doc(rec.experiment_id) is None
+
+
+@pytest.mark.parametrize("outcome", ["done", "failed", "invalid"])
+def test_final_step_carries_the_record(tmp_path: Path, outcome: str) -> None:
+    judge = _judge(matches=outcome != "invalid")
+    launcher: Any = FakeLauncher({"smoke": _smoke(), "full": _full()})
+    if outcome == "failed":
+        launcher = ModeLauncher({"smoke": _smoke(), "full": "timeout"})
+    env = Env(tmp_path, _llm(_spec_dict(), GOOD, judge), launcher)
+    rec = env.run()
+    assert rec.status == outcome
+    last = env.recorder.run().steps[-1]
+    assert (last.kind, last.agent, last.input) == ("final", "supervisor", "Wider nets")
+    assert last.output["experiment_id"] == rec.experiment_id
+    assert last.output["status"] == outcome
 
 
 def test_set_experiment_updates_only_that_direction(tmp_path: Path) -> None:
@@ -410,3 +453,5 @@ def test_end_to_end_real_sandbox_torch_split_mnist(tmp_path: Path) -> None:
     assert rec.status == "done", rec.reason
     assert rec.verdict in ("supported", "refuted", "inconclusive")
     assert len(rec.results) == 6 and wall < 300
+    assert rec.reason is None and env.db.get_doc(rec.experiment_id) is not None
+    assert env.recorder.run().steps[-1].kind == "final"

@@ -2,6 +2,7 @@
 evaluation are the actual boundary, so these rules aim to make cheating loud, not impossible."""
 
 import ast
+from collections import Counter
 from typing import Literal
 
 from research_agent.experiments.splice import region_bodies
@@ -17,6 +18,8 @@ SKELETON_MODULES = frozenset(
     {"np", "numpy", "math", "torch", "nn", "jax", "jnp", "optax", "functools", "dataclasses",
      "typing", "fabricpc"}
 )  # fmt: skip
+# Roots whose attributes region code may assign: the learner object it is handed.
+MUTABLE_ROOTS = frozenset({"learner", "self"})
 _ESCAPE_HATCHES = {
     "__import__",
     "importlib",
@@ -27,6 +30,7 @@ _ESCAPE_HATCHES = {
     "globals",
     "locals",
     "vars",
+    "type",
     "compile",
     "eval",
     "exec",
@@ -41,8 +45,11 @@ _ESCAPE_HATCHES = {
     "socket",
     "shutil",
     "pathlib",
+    "tempfile",
     "inspect",
     "pickle",
+    "marshal",
+    "shelve",
     "signal",
     "threading",
     "multiprocessing",
@@ -52,6 +59,13 @@ _ESCAPE_HATCHES = {
     "load_library",
     "hub",
     "serialization",
+    "package",
+    "distributed",
+    "testing",
+    "f2py",
+    "distutils",
+    "profiler",
+    "tensorboard",
     "SystemExit",
     "BaseException",
     "KeyboardInterrupt",
@@ -76,6 +90,9 @@ _FRAMES = {
     "ag_code",
 }
 _FILE_IO = {
+    "lib",
+    "npyio",
+    "DataSource",
     "load",
     "save",
     "savez",
@@ -84,20 +101,34 @@ _FILE_IO = {
     "loadtxt",
     "genfromtxt",
     "fromfile",
+    "fromregex",
     "tofile",
     "frombuffer",
     "memmap",
+    "open_memmap",
+    "read_array",
+    "write_array",
+    "rundocs",
     "from_file",
     "dump",
     "dumps",
 }
 FORBIDDEN_NAMES = frozenset(_ESCAPE_HATCHES | _FRAMES | _FILE_IO)
 FORBIDDEN_ATTRS = FORBIDDEN_NAMES
+# Blocked inside any identifier, so prefixed aliases (python_multiprocessing, io_callback) fail.
+FORBIDDEN_SUBSTRINGS = (
+    "multiprocessing", "subprocess", "thread", "pickle", "marshal", "shelve", "memmap",
+    "callback", "fromregex",
+)  # fmt: skip
 
 
 def _private(name: str) -> bool:
     # a bare "_" is only a throwaway variable
     return name.startswith("_") and name != "_"
+
+
+def _forbidden(name: str) -> bool:
+    return name in FORBIDDEN_NAMES or any(s in name for s in FORBIDDEN_SUBSTRINGS)
 
 
 def _root_name(node: ast.expr) -> str | None:
@@ -138,6 +169,71 @@ def _identifiers(node: ast.AST) -> list[str]:
     return []
 
 
+def _target_names(target: ast.expr) -> list[str]:
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [n for t in target.elts for n in _target_names(t)]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    return []
+
+
+def _top_level_bindings(tree: ast.Module) -> Counter[str]:
+    """How often each module-level name is bound by a top-level statement."""
+    out: Counter[str] = Counter()
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            out.update(a.asname or a.name.split(".")[0] for a in stmt.names)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out[stmt.name] += 1
+        elif isinstance(stmt, ast.Assign):
+            out.update(n for t in stmt.targets for n in _target_names(t))
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+            out.update(_target_names(stmt.target))
+        elif isinstance(stmt, ast.Delete):
+            out.update(n for t in stmt.targets for n in _target_names(t))
+    return out
+
+
+def _fixed_names(source: str, region_tree: ast.Module) -> set[str]:
+    """Module-level names the fixed template binds (imports, the learner class, build)."""
+    try:
+        full = ast.parse(source)
+    except SyntaxError:
+        return set(SKELETON_MODULES)
+    total, region = _top_level_bindings(full), _top_level_bindings(region_tree)
+    return {n for n, k in total.items() if k > region.get(n, 0)} | set(SKELETON_MODULES)
+
+
+def _constructed_locals(tree: ast.Module, library: set[str]) -> set[str]:
+    """Names bound only to objects built by a library call or to a literal, so storing their
+    attributes cannot patch a module, a class or a template function."""
+    good: set[str] = set()
+    bad: set[str] = set()
+
+    def fresh(value: ast.expr | None) -> bool:
+        if isinstance(value, (ast.Constant, ast.List, ast.Dict, ast.Set, ast.Tuple)):
+            return not any(isinstance(n, (ast.Name, ast.Attribute)) for n in ast.walk(value))
+        return isinstance(value, ast.Call) and _root_name(value.func) in library
+
+    assigned: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for t in targets:
+                assigned.update(id(n) for n in ast.walk(t) if isinstance(n, ast.Name))
+            names = [n for t in targets for n in _target_names(t)]
+            (good if fresh(node.value) else bad).update(names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            if id(node) not in assigned:
+                bad.add(node.id)  # every other binding form: loops, with, walrus, del
+        elif isinstance(node, ast.arg):
+            bad.add(node.arg)
+    return good - bad
+
+
 def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str]:
     """Problems found in agent code; empty means it passes. Only marked regions are
     checked and counted when the source contains region markers."""
@@ -152,16 +248,22 @@ def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str
     except SyntaxError as e:
         return [*problems, f"syntax error at line {e.lineno}: {e.msg}"]
     allowed = ALLOWED_IMPORTS[backend]
-    modules = set(SKELETON_MODULES)
+    fixed = _fixed_names(source, tree) if bodies else set(SKELETON_MODULES)
+    library = set(fixed)
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            modules.update(a.asname or a.name.split(".")[0] for a in node.names)
+            library.update(a.asname or a.name.split(".")[0] for a in node.names)
+    mutable = MUTABLE_ROOTS | _constructed_locals(tree, library)
 
     def add(line: int, msg: str) -> None:
         item = f"line {line}: {msg}"
         if item not in problems:
             problems.append(item)
 
+    for stmt in tree.body:
+        if bodies:
+            for name in sorted(set(_top_level_bindings(ast.Module([stmt], []))) & fixed):
+                add(stmt.lineno, f"rebinding template name {name!r} is not allowed")
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Import):
@@ -173,10 +275,12 @@ def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str
             if node.level or root not in allowed:
                 add(line, f"import from {node.module or '.'!r} is not allowed")
             for part in (node.module or "").split("."):
-                if part in FORBIDDEN_NAMES or _private(part):
+                if _forbidden(part) or _private(part):
                     add(line, f"import from {node.module!r} is not allowed")
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            add(line, f"{type(node).__name__.lower()} statements are not allowed")
         for ident in _identifiers(node):
-            if ident in FORBIDDEN_NAMES:
+            if _forbidden(ident):
                 add(line, f"use of {ident!r} is not allowed")
             elif _private(ident):
                 add(line, f"names starting with '_' are not allowed ({ident!r})")
@@ -186,6 +290,12 @@ def static_check(source: str, backend: Literal["fabricpc", "torch"]) -> list[str
                     add(line, "string annotations are not allowed")
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)):
             root_name = _root_name(node)
-            if root_name in modules:
+            if root_name in library:
                 add(line, f"assigning to attributes of module {root_name!r} is not allowed")
+            elif root_name not in mutable:
+                add(
+                    line,
+                    "assigning to attributes is only allowed on learner, self, or objects "
+                    f"the region builds ({root_name or 'expression'!r})",
+                )
     return problems

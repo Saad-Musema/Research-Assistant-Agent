@@ -658,6 +658,13 @@ def test_api_experiment_stream_ends_with_experiment_then_done(
     disk = _events(fresh, run_id)
     assert [n for n, _ in disk][-2:] == ["experiment", "done"]
     assert disk[-2][1]["experiment_id"] == exp_id
+    # the run page reads the record from the final step
+    detail_run = client.get(f"/api/runs/{run_id}").json()
+    assert detail_run["running"] is False
+    steps = detail_run["run"]["steps"]
+    assert steps[-1]["kind"] == "final" and steps[-1]["agent"] == "supervisor"
+    assert steps[-1]["output"]["experiment_id"] == exp_id
+    assert steps[-1]["output"]["status"] == "done"
 
     rows = client.get("/api/experiments").json()
     assert len(rows) == 1
@@ -673,6 +680,18 @@ def test_api_experiment_stream_ends_with_experiment_then_done(
     assert detail["experiment_id"] == exp_id and detail["verdict"] == "supported"
     assert set(detail["code"]) == {"model", "train_task"} and "def" in detail["code"]["model"]
     assert detail["log_tail"] is None or isinstance(detail["log_tail"], str)
+
+
+def test_log_tail_reads_only_the_end_of_a_huge_log(tmp_path: Path) -> None:
+    from research_agent.server.api import _tail
+
+    log = tmp_path / "sandbox.log"
+    log.write_bytes(b"x" * 5_000_000 + b"END")
+    got = _tail(log, 4000)
+    assert len(got) == 4000 and got.endswith("END")
+    short = tmp_path / "short.log"
+    short.write_text("abc")
+    assert _tail(short, 4000) == "abc"
 
 
 def test_api_experiment_failure_still_ends_with_experiment_then_done(

@@ -90,10 +90,14 @@ Rules that apply to both backends:
 - The static check rejects the following, and each rejection costs a fix attempt:
   any name or attribute starting with an underscore (a bare `_` loop variable is fine);
   getattr, setattr, delattr, vars, globals, locals, open, input, eval, exec, compile, importlib,
-  builtins, os, sys, subprocess, ctypes, SystemExit, BaseException; frame and traceback
-  attributes (tb_frame, f_back, f_locals, f_globals, gi_frame, ...); file I/O such as load, save,
-  savez, tofile, fromfile, frombuffer, memmap, loadtxt; get_type_hints, ForwardRef, mro; string
-  (quoted) type annotations; and assigning to attributes of modules (np.mean = ...).
+  builtins, type, os, sys, subprocess, threading, multiprocessing, signal, pickle, ctypes,
+  SystemExit, BaseException; frame and traceback attributes (tb_frame, f_back, f_locals,
+  f_globals, gi_frame, ...); file I/O such as load, save, savez, tofile, fromfile, frombuffer,
+  memmap, open_memmap, fromregex, loadtxt and anything under np.lib, np.testing, torch.package
+  or a callback API; get_type_hints, ForwardRef, mro; string (quoted) type annotations; global
+  and nonlocal; redefining template names (build, the learner class, imported names); and
+  assigning to attributes of anything except learner, self, or an object your code just built
+  with a library call (opt = torch.optim.SGD(...); opt.x = ... is fine, np.mean = ... is not).
   Read hyperparameters with condition.get("params", {}).get("name", default); keep state in
   learner.state (a plain dict), not in globals.
 - Keep the whole learner at or under 1,000,000 parameters (the harness marks larger models
@@ -226,10 +230,14 @@ the experiment spec, the learner code, and a table of per-condition summaries co
 The verdict (supported / refuted / inconclusive) is decided by a fixed rule in code from that
 table and is shown to you; do not try to overrule it. Reply with a single JSON object:
 {"verdict": "supported|refuted|inconclusive", "verdict_text": "<2-4 sentences>",
- "code_matches_hypothesis": true|false}
+ "code_matches_hypothesis": true|false, "spec_matches_hypothesis": true|false}
 - verdict_text explains the numbers in plain words (cite means, differences, std) and states
   caveats: 3 seeds, small models, one benchmark. Do not claim more than the numbers show.
 - code_matches_hypothesis is false if the learner code does not actually implement the
   mechanism the hypothesis names (for example the variant is identical to the baseline, test data
   is used, or the named mechanism is missing); otherwise true. Judge from the code, not from the
-  results."""
+  results.
+- spec_matches_hypothesis is false if the spec's primary_metric or expected_direction does not
+  test what the hypothesis claims (for example "reduces forgetting" with primary_metric
+  forgetting and expected_direction "higher", or a claim about forgetting measured only by acc);
+  otherwise true. A wrong direction would flip the verdict, so check it explicitly."""

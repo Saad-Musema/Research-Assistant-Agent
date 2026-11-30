@@ -112,7 +112,8 @@ def run_condition(
         got[(i, j)] = logits
 
     report = train_and_predict(
-        learner_factory, lambda i: (tasks[i].x_train, tasks[i].y_train), test_x, condition, seed,
+        learner_factory, lambda i: (tasks[i].x_train, tasks[i].y_train), test_x.__getitem__,
+        condition, seed, n_tasks=len(tasks), input_dim=test_x[0].shape[1],
         epochs_per_task=epochs_per_task, n_classes=tasks[0].n_classes,
         max_params=limits.max_params, emit=emit,
     )  # fmt: skip

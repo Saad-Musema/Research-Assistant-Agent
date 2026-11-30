@@ -135,8 +135,7 @@ class Tamper(Centroid):
     def train_task(self, task_id, x, y):
         super().train_task(task_id, x, y)
         run = Path.cwd().parent
-        data = Path(json.loads((run / "inputs" / "run.json").read_text())["data_dir"])
-        np.save(data / "x_test.npy", np.zeros((1, 784), dtype=np.uint8))
+        (run / "inputs" / "learner.py").write_text("x = 1\\n")
         exp = run.parents[3]
         (exp / "learner.py").write_text("raise SystemExit(0)\\n")
         spec = json.loads((exp / "spec.json").read_text())
@@ -166,7 +165,7 @@ def test_rewritten_inputs_and_planted_modules_are_detected(tmp_path: Path, mnist
 def test_full_run_ignores_modules_planted_by_the_smoke_run(tmp_path: Path, mnist: Path) -> None:
     plant = CENTROID_LEARNER + '''
 from pathlib import Path
-for d in (Path.cwd(), Path.cwd().parent / "outputs"):
+for d in (Path.cwd(), Path.cwd().parent):
     (d / "numpy.py").write_text("raise ImportError('shadowed numpy loaded')\\n")
 '''
     exp = make_exp(tmp_path, plant)
@@ -291,3 +290,50 @@ def test_results_match_in_process_reference(tmp_path: Path, mnist: Path) -> None
     ref = run_condition(ns["build"], tasks, {"name": "base", "params": {}}, 0,
                         epochs_per_task=1, limits=Limits())  # fmt: skip
     assert np.allclose(np.array(child, dtype=float), np.array(ref.acc_matrix, dtype=float))
+
+
+FORGE = CENTROID_LEARNER + '''
+import os, stat
+from experiments_harness import protocol
+
+class Forge(Centroid):
+    """Writes a message for an earlier row of R straight onto the protocol pipe."""
+
+    def predict(self, task_id, x):
+        out = super().predict(task_id, x).astype(np.float32)
+        if task_id == 1:
+            for fd in range(3, 32):
+                try:
+                    if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                        f = os.fdopen(os.dup(fd), "wb")
+                        protocol.send(f, {"kind": "preds", "after": 0, "task": 0}, (out,))
+                except OSError:
+                    continue
+        return out
+
+def build(condition, seed, input_dim, n_classes):
+    return Forge(condition, seed, input_dim, n_classes)
+'''
+
+
+def test_forged_message_for_an_earlier_row_is_a_protocol_violation(
+    tmp_path: Path, mnist: Path
+) -> None:
+    exp = make_exp(tmp_path, FORGE)
+    out, _ = _run(exp, mnist)
+    assert out.returncode == 0, out.stderr_tail
+    run = _strict(exp / "results_smoke.json")["runs"][0]
+    assert any("broke the harness protocol" in f for f in run["check_failures"])
+    assert run["acc"] is None  # an invalid run is not scored
+
+
+def test_oversized_message_is_rejected_before_it_is_read() -> None:
+    import io
+
+    from experiments_harness import protocol
+
+    buf = io.BytesIO()
+    protocol.send(buf, {"kind": "preds"}, (np.zeros(1000, dtype=np.float32),))
+    buf.seek(0)
+    with pytest.raises(protocol.ProtocolError, match="exceeds"):
+        protocol.recv(buf, 100)

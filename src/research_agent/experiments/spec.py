@@ -81,6 +81,11 @@ class ConditionSummary(BaseModel):
     n: int
     diff_vs_baseline: float | None = None
     clear: bool | None = None
+    # mean final ACC and mean learning accuracy (diagonal of R) over seeds, shown beside bwt
+    # and forgetting so a variant that stops learning is visible
+    acc_mean: float | None = None
+    learning_acc_mean: float | None = None
+    note: str | None = None
 
 
 class ExperimentRecord(BaseModel):
