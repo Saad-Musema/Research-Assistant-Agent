@@ -449,3 +449,28 @@ def test_launcher_makes_relative_paths_absolute(
     assert launcher.python == tmp_path / "venv/bin/python"
     assert launcher.harness_root == tmp_path / "harness"
     assert launcher.mnist == tmp_path / "data/m.npz"
+
+
+@pytest.mark.slow
+@darwin_only
+@needs_exp_env
+def test_fabricpc_ksparse_cheatsheet_example_runs_in_sandbox(tmp_path: Path) -> None:
+    from research_agent.experiments.prompts import FABRIC_KSPARSE_MODEL
+    from research_agent.experiments.splice import splice
+    from research_agent.experiments.static_check import static_check
+
+    learner = splice(
+        (SKELETONS / "fabricpc_skeleton.py").read_text(), {"model": FABRIC_KSPARSE_MODEL}
+    )
+    assert static_check(learner, "fabricpc") == []
+    conditions = [
+        {"name": "dense", "params": {}, "is_baseline": True},
+        {"name": "k32", "params": {"k": 32}, "is_baseline": False},
+    ]
+    exp = make_exp(tmp_path, learner, conditions=conditions)
+    res = SandboxExecLauncher(EXP_PY, HARNESS_SRC, mnist=MNIST).run(
+        exp, "smoke", 240.0, lambda _: None
+    )
+    assert res.returncode == 0 and not res.timed_out, res.stderr_tail
+    runs = json.loads((exp / "results_smoke.json").read_text())["runs"]
+    assert all(r["check_failures"] == [] for r in runs), [r["check_failures"] for r in runs]

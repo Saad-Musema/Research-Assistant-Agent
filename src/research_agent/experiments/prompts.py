@@ -2,7 +2,7 @@
 
 CHEATSHEET_SLOT = "<<CHEATSHEET>>"
 
-TORCH_REGION_MODEL = '''\
+TORCH_REGION_MODEL = """\
 def build_net(condition: dict[str, Any], input_dim: int, n_classes: int) -> nn.Module:
     hidden = int(condition.get("params", {}).get("hidden", 256))
     return nn.Sequential(nn.Linear(input_dim, hidden), nn.ReLU(), nn.Linear(hidden, n_classes))
@@ -10,7 +10,7 @@ def build_net(condition: dict[str, Any], input_dim: int, n_classes: int) -> nn.M
 
 def build_optimizer(condition: dict[str, Any], net: nn.Module) -> torch.optim.Optimizer:
     return torch.optim.Adam(net.parameters(), lr=float(condition.get("params", {}).get("lr", 1e-3)))
-'''
+"""
 
 TORCH_REGION_TRAIN = '''\
 def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
@@ -23,7 +23,7 @@ def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> Non
         learner.opt.step()
 '''
 
-TORCH_REPLAY_TRAIN = '''\
+TORCH_REPLAY_TRAIN = """\
 def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> None:
     p = learner.condition.get("params", {})
     mem_size = int(p.get("memory", 200))
@@ -46,13 +46,59 @@ def train_epoch(learner: Any, task_id: int, x: np.ndarray, y: np.ndarray) -> Non
         keep = rng.choice(len(x), size=min(mem_size, len(x)), replace=False)
         buf["x"].append(x[keep].copy())
         buf["y"].append(y[keep].copy())
-'''
+"""
 
-FABRIC_REGION_MODEL = '''\
+FABRIC_REGION_MODEL = """\
 def build_structure(condition: dict[str, Any], input_dim: int, n_classes: int) -> Any:
     p = condition.get("params", {})
     inp = Linear(shape=(input_dim,), name="input")
     hid = Linear(shape=(int(p.get("hidden", 256)),), name="hidden", activation=ReLUActivation())
+    out = Linear(
+        shape=(n_classes,), name="output", activation=SoftmaxActivation(), energy=CrossEntropyEnergy()
+    )
+    return graph(
+        nodes=[inp, hid, out],
+        edges=[Edge(source=inp, target=hid.slot("in")), Edge(source=hid, target=out.slot("in"))],
+        task_map=TaskMap(x=inp, y=out),
+        inference=InferenceSGD(
+            eta_infer=float(p.get("eta_infer", 0.05)), infer_steps=int(p.get("infer_steps", 20))
+        ),
+    )
+
+
+def build_optimizer(condition: dict[str, Any]) -> Any:
+    return optax.adam(float(condition.get("params", {}).get("lr", 1e-3)))
+"""
+
+FABRIC_KSPARSE_MODEL = '''\
+from fabricpc.core.activations import ActivationBase
+
+
+class KSparseReLU(ActivationBase):
+    """ReLU that keeps only the k largest activities per sample (k-winners-take-all)."""
+
+    def __init__(self, k: int = 32):
+        super().__init__(k=int(k))
+
+    @staticmethod
+    def forward(x: Any, config: Any = None) -> Any:
+        r = jnp.maximum(x, 0.0)
+        cut = jnp.sort(r, axis=-1)[..., -config["k"]][..., None]
+        return jnp.where(r >= cut, r, 0.0)
+
+    @staticmethod
+    def derivative(x: Any, config: Any = None) -> Any:
+        r = jnp.maximum(x, 0.0)
+        cut = jnp.sort(r, axis=-1)[..., -config["k"]][..., None]
+        return ((r >= cut) & (x > 0)).astype(jnp.float32)
+
+
+def build_structure(condition: dict[str, Any], input_dim: int, n_classes: int) -> Any:
+    p = condition.get("params", {})
+    width = int(p.get("hidden", 256))
+    act = KSparseReLU(k=int(p.get("k", width))) if "k" in p else ReLUActivation()
+    inp = Linear(shape=(input_dim,), name="input")
+    hid = Linear(shape=(width,), name="hidden", activation=act)
     out = Linear(
         shape=(n_classes,), name="output", activation=SoftmaxActivation(), energy=CrossEntropyEnergy()
     )
@@ -174,6 +220,11 @@ about 6 s per seed on Split MNIST), region "model":
 {FABRIC_REGION_MODEL}
 Region "train_task":
 {FABRIC_REGION_TRAIN}
+Custom activation (e.g. sparsity): subclass ActivationBase, pass every setting to
+super().__init__(name=value) so it lands in the frozen `config` mapping, never set attributes on
+self, and implement forward(x, config) and derivative(x, config) as @staticmethod reading
+config[...]. Tested example, region "model" for a k-winners-take-all hidden layer:
+{FABRIC_KSPARSE_MODEL}
 Pitfalls: the first call of `train` JIT-compiles, so do not vary the batch size per step;
 infer_steps and eta_infer set the cost, keep infer_steps <= 50; pass opt_state and
 start_epoch=learner.epoch so optimiser state carries across tasks; `train` takes a list of dicts
