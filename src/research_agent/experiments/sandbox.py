@@ -160,9 +160,11 @@ class SandboxExecLauncher:
     ) -> None:
         if not Path(SANDBOX_EXEC).exists():
             raise SandboxUnavailable(f"{SANDBOX_EXEC} not found; experiments need macOS")
-        self.python = python
-        self.harness_root = harness_root
-        self.mnist = mnist
+        # Absolute without resolving symlinks: children start in their own work dir, and the
+        # venv interpreter must keep its venv path.
+        self.python = python.absolute()
+        self.harness_root = harness_root.absolute()
+        self.mnist = mnist.absolute() if mnist is not None else None
         self.per_run_s = per_run_s or {}
         self._prefix_cache: tuple[str, str] | None = None
 
@@ -195,7 +197,9 @@ class SandboxExecLauncher:
         # stat() is allowed only on the read allowlist and the directories above it
         roots = [params[k] for k in ("PY_PREFIX", "PY_BASE_PREFIX", "HARNESS_ROOT", "RUN_DIR",
                                      "PYTHON", "PYTHON_REAL")]  # fmt: skip
-        links = sorted(set().union(*(_symlinks(p) for p in (params["PYTHON"], params["PY_PREFIX"]))))
+        links = sorted(
+            set().union(*(_symlinks(p) for p in (params["PYTHON"], params["PY_PREFIX"])))
+        )
         meta = " ".join(f"(literal {_sb(a)})" for a in _ancestors(roots + links))
         extra = f"\n(allow file-read-metadata {meta})\n" if meta else ""
         if links:

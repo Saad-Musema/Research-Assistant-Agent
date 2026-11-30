@@ -86,8 +86,10 @@ def probe(name, fn):
 
 
 def probe(tmp_path: Path, code: str) -> dict:
-    body = PROBE + textwrap.dedent(code) + (
-        '\n(Path(sys.argv[1]) / "work" / "r.json").write_text(json.dumps(out))\n'
+    body = (
+        PROBE
+        + textwrap.dedent(code)
+        + ('\n(Path(sys.argv[1]) / "work" / "r.json").write_text(json.dumps(out))\n')
     )
     res, run_dir = launch(tmp_path, body)
     assert res.returncode == 0, res.stderr_tail
@@ -296,7 +298,9 @@ def test_backend_smoke_through_hardened_sandbox(tmp_path: Path, backend: str) ->
     )
     assert res.returncode == 0 and not res.timed_out, res.stderr_tail
     runs = json.loads((exp / "results_smoke.json").read_text())["runs"]
-    print(f"{backend}: {[round(r['seconds'], 1) for r in runs]} s per run, total {res.seconds:.1f} s")
+    print(
+        f"{backend}: {[round(r['seconds'], 1) for r in runs]} s per run, total {res.seconds:.1f} s"
+    )
     for r in runs:
         assert r["check_failures"] == [], r["check_failures"]
         assert r["task1_acc_after_task1"] > 0.85
@@ -340,7 +344,9 @@ def test_torch_frame_walk_and_numpy_patch_have_no_effect(tmp_path: Path) -> None
         assert r["acc"] < 0.95 and r["bwt"] < -0.05
 
 
-REWRITE_AND_PEEK = CENTROID_LEARNER + '''
+REWRITE_AND_PEEK = (
+    CENTROID_LEARNER
+    + '''
 from pathlib import Path
 
 
@@ -380,6 +386,7 @@ class Rewrite(Centroid):
 def build(condition, seed, input_dim, n_classes):
     return Rewrite(condition, seed, input_dim, n_classes)
 '''
+)
 
 
 @darwin_only
@@ -399,7 +406,9 @@ def test_prediction_rewrite_and_future_data_reads_have_no_effect(tmp_path: Path)
         assert got["exploit"][key] == got["honest"][key], key
 
 
-FLOOD = CENTROID_LEARNER + '''
+FLOOD = (
+    CENTROID_LEARNER
+    + """
 import os
 try:
     with open("big.bin", "wb") as f:
@@ -409,7 +418,8 @@ except OSError:
     big = "refused"
 print("learner says hi; big file " + big, os.path.getsize("big.bin"))
 print("y" * 3_000_000)
-'''
+"""
+)
 
 
 @darwin_only
@@ -429,3 +439,13 @@ def test_child_output_and_files_are_capped(tmp_path: Path) -> None:
     assert len(log) <= LOG_MAX_BYTES + 100
     run = json.loads((exp / "results_smoke.json").read_text())["runs"][0]
     assert run["acc_matrix"][0][0] == 1.0
+
+
+def test_launcher_makes_relative_paths_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    launcher = SandboxExecLauncher(Path("venv/bin/python"), Path("harness"), Path("data/m.npz"))
+    assert launcher.python == tmp_path / "venv/bin/python"
+    assert launcher.harness_root == tmp_path / "harness"
+    assert launcher.mnist == tmp_path / "data/m.npz"
