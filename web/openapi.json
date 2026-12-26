@@ -119,6 +119,125 @@
         }
       }
     },
+    "/api/plans/{plan_id}/directions/{direction_id}/experiment": {
+      "post": {
+        "summary": "Start Experiment",
+        "operationId": "start_experiment_api_plans__plan_id__directions__direction_id__experiment_post",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plan Id"
+            }
+          },
+          {
+            "name": "direction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Direction Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/experiments": {
+      "get": {
+        "summary": "List Experiments",
+        "operationId": "list_experiments_api_experiments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExperimentSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Experiments Api Experiments Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/experiments/{experiment_id}": {
+      "get": {
+        "summary": "Experiment Detail",
+        "operationId": "experiment_detail_api_experiments__experiment_id__get",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Experiment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/plans/{plan_id}": {
       "get": {
         "summary": "Plan Detail",
@@ -716,6 +835,131 @@
         ],
         "title": "ComparisonRow"
       },
+      "Condition": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Params"
+          },
+          "is_baseline": {
+            "type": "boolean",
+            "title": "Is Baseline",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Condition"
+      },
+      "ConditionSummary": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mean": {
+            "type": "number",
+            "title": "Mean"
+          },
+          "std": {
+            "type": "number",
+            "title": "Std"
+          },
+          "n": {
+            "type": "integer",
+            "title": "N"
+          },
+          "diff_vs_baseline": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff Vs Baseline"
+          },
+          "clear": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clear"
+          },
+          "acc_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acc Mean"
+          },
+          "learning_acc_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learning Acc Mean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "mean",
+          "std",
+          "n"
+        ],
+        "title": "ConditionSummary"
+      },
       "Direction": {
         "properties": {
           "id": {
@@ -814,6 +1058,35 @@
               }
             ],
             "title": "Note"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Id"
+          },
+          "experiment_verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "refuted",
+                  "inconclusive",
+                  "invalid",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experiment Verdict"
           }
         },
         "type": "object",
@@ -954,6 +1227,340 @@
         ],
         "title": "Evidence"
       },
+      "ExperimentDetail": {
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "direction_id": {
+            "type": "string",
+            "title": "Direction Id"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ExperimentSpec"
+          },
+          "code_hash": {
+            "type": "string",
+            "title": "Code Hash"
+          },
+          "lock_hash": {
+            "type": "string",
+            "title": "Lock Hash"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "writing",
+              "smoke",
+              "fixing",
+              "running",
+              "judging",
+              "done",
+              "failed",
+              "invalid"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "fix_attempts": {
+            "type": "integer",
+            "title": "Fix Attempts",
+            "default": 0
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RunResultOut"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "summary": {
+            "items": {
+              "$ref": "#/components/schemas/ConditionSummary"
+            },
+            "type": "array",
+            "title": "Summary"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "refuted",
+                  "inconclusive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "verdict_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict Text"
+          },
+          "code_matches_hypothesis": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Matches Hypothesis"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "code": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Code"
+          },
+          "log_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Tail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "experiment_id",
+          "plan_id",
+          "direction_id",
+          "spec",
+          "code_hash",
+          "lock_hash",
+          "status",
+          "run_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ExperimentDetail"
+      },
+      "ExperimentRequest": {
+        "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fabricpc",
+                  "torch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          }
+        },
+        "type": "object",
+        "title": "ExperimentRequest"
+      },
+      "ExperimentResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "experiment_id"
+        ],
+        "title": "ExperimentResponse"
+      },
+      "ExperimentSpec": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "fabricpc",
+              "torch"
+            ],
+            "title": "Backend"
+          },
+          "benchmark": {
+            "type": "string",
+            "enum": [
+              "split_mnist",
+              "permuted_mnist"
+            ],
+            "title": "Benchmark"
+          },
+          "n_tasks": {
+            "type": "integer",
+            "title": "N Tasks"
+          },
+          "epochs_per_task": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Epochs Per Task"
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 512.0,
+            "minimum": 16.0,
+            "title": "Batch Size"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "minItems": 2,
+            "title": "Conditions"
+          },
+          "primary_metric": {
+            "type": "string",
+            "enum": [
+              "acc",
+              "bwt",
+              "forgetting"
+            ],
+            "title": "Primary Metric"
+          },
+          "expected_direction": {
+            "type": "string",
+            "enum": [
+              "higher",
+              "lower"
+            ],
+            "title": "Expected Direction"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Rationale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "backend",
+          "benchmark",
+          "n_tasks",
+          "epochs_per_task",
+          "batch_size",
+          "conditions",
+          "primary_metric",
+          "expected_direction",
+          "rationale"
+        ],
+        "title": "ExperimentSpec"
+      },
+      "ExperimentSummary": {
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "title": "Experiment Id"
+          },
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "direction_id": {
+            "type": "string",
+            "title": "Direction Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "writing",
+              "smoke",
+              "fixing",
+              "running",
+              "judging",
+              "done",
+              "failed",
+              "invalid"
+            ],
+            "title": "Status"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "refuted",
+                  "inconclusive"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "experiment_id",
+          "plan_id",
+          "direction_id",
+          "status",
+          "verdict",
+          "created_at"
+        ],
+        "title": "ExperimentSummary"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1006,7 +1613,8 @@
                 "type": "string",
                 "enum": [
                   "ask",
-                  "plan"
+                  "plan",
+                  "experiment"
                 ]
               },
               {
@@ -1025,6 +1633,22 @@
               }
             ],
             "title": "Active Plan Id"
+          },
+          "active_experiment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Experiment Id"
+          },
+          "experiments_ready": {
+            "type": "boolean",
+            "title": "Experiments Ready",
+            "default": false
           }
         },
         "type": "object",
@@ -1210,7 +1834,8 @@
             "type": "string",
             "enum": [
               "file",
-              "arxiv"
+              "arxiv",
+              "experiment"
             ],
             "title": "Origin"
           },
@@ -1573,6 +2198,114 @@
         ],
         "title": "RunDetail"
       },
+      "RunResultOut": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "acc_matrix": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Acc Matrix"
+          },
+          "acc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acc"
+          },
+          "bwt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bwt"
+          },
+          "forgetting": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forgetting"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "task1_acc_after_task1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task1 Acc After Task1"
+          },
+          "check_failures": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Check Failures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "condition",
+          "seed"
+        ],
+        "title": "RunResultOut"
+      },
       "RunSummary": {
         "properties": {
           "run_id": {
@@ -1614,7 +2347,8 @@
             "type": "string",
             "enum": [
               "ask",
-              "plan"
+              "plan",
+              "experiment"
             ],
             "title": "Kind",
             "default": "ask"

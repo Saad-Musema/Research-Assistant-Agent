@@ -2,6 +2,7 @@ import json
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,10 +11,20 @@ from research_agent.app import Services, build_services
 from research_agent.arxiv_client import ArxivPaper, FakeArxivClient
 from research_agent.config import Settings
 from research_agent.eval.runner import EvalReport
+from research_agent.experiments.sandbox import FakeLauncher
 from research_agent.llm.base import LLM
 from research_agent.llm.fake import FakeLLM, fake_text, fake_tool
+from research_agent.plans.store import PlanStore
 from research_agent.retrieval.embedders import HashEmbedder
 from research_agent.server.api import create_app
+from tests.experiments.test_runner import GOOD as GOOD_REGIONS
+from tests.experiments.test_runner import _direction as exp_direction
+from tests.experiments.test_runner import _full as exp_full
+from tests.experiments.test_runner import _judge as exp_judge
+from tests.experiments.test_runner import _llm as exp_llm
+from tests.experiments.test_runner import _plan as exp_plan
+from tests.experiments.test_runner import _smoke as exp_smoke
+from tests.experiments.test_runner import _spec_dict as exp_spec_dict
 from tests.export.conftest import save_run
 
 QUESTION = "What do Hopfield networks store?"
@@ -85,8 +96,11 @@ def test_health(tmp_settings: Settings, services: Services, tmp_path: Path) -> N
         "active_run_id",
         "active_kind",
         "active_plan_id",
+        "active_experiment_id",
+        "experiments_ready",
     }
     assert body["active_run_id"] is None and body["active_kind"] is None
+    assert body["experiments_ready"] is False and body["active_experiment_id"] is None
 
 
 def test_ask_streams_steps_then_brief_then_done(
@@ -597,3 +611,161 @@ def test_api_finished_plan_run_reflects_later_patch(
     steps = fresh.get(f"/api/runs/{run_id}").json()["run"]["steps"]
     final = next(s for s in steps if s["kind"] == "final")
     assert final["output"]["directions"][0]["status"] == "approved"
+
+
+# --- experiments ---------------------------------------------------------------------------
+
+
+def _exp_client(
+    settings: Settings,
+    services: Services,
+    llm: FakeLLM,
+    launcher: FakeLauncher | None = None,
+    status: str = "approved",
+) -> TestClient:
+    assert settings.plans_dir is not None
+    PlanStore(settings.plans_dir).save(exp_plan(exp_direction(status)))
+    return TestClient(
+        create_app(settings, services=services, llm_factory=lambda: llm, launcher=launcher)
+    )
+
+
+def _happy_launcher() -> FakeLauncher:
+    return FakeLauncher({"smoke": exp_smoke(), "full": exp_full()})
+
+
+EXP_URL = "/api/plans/plan-1/directions/d1/experiment"
+
+
+def test_api_experiment_stream_ends_with_experiment_then_done(
+    tmp_settings: Settings, services: Services
+) -> None:
+    llm = exp_llm(exp_spec_dict(), GOOD_REGIONS, exp_judge())
+    client = _exp_client(tmp_settings, services, llm, _happy_launcher())
+    res = client.post(EXP_URL, json={})
+    assert res.status_code == 202
+    run_id, exp_id = res.json()["run_id"], res.json()["experiment_id"]
+    events = _events(client, run_id)
+    names = [n for n, _ in events]
+    assert names[-2:] == ["experiment", "done"] and "step" in names[:-2]
+    rec = events[-2][1]
+    assert rec["experiment_id"] == exp_id and rec["status"] == "done"
+    assert rec["verdict"] == "supported" and rec["run_id"] == run_id
+    assert [n for n, _ in _events(client, run_id)][-2:] == ["experiment", "done"]
+    kinds = {r["run_id"]: r["kind"] for r in client.get("/api/runs").json()}
+    assert kinds[run_id] == "experiment"
+    fresh = TestClient(create_app(tmp_settings, services=services))
+    disk = _events(fresh, run_id)
+    assert [n for n, _ in disk][-2:] == ["experiment", "done"]
+    assert disk[-2][1]["experiment_id"] == exp_id
+    # the run page reads the record from the final step
+    detail_run = client.get(f"/api/runs/{run_id}").json()
+    assert detail_run["running"] is False
+    steps = detail_run["run"]["steps"]
+    assert steps[-1]["kind"] == "final" and steps[-1]["agent"] == "supervisor"
+    assert steps[-1]["output"]["experiment_id"] == exp_id
+    assert steps[-1]["output"]["status"] == "done"
+
+    rows = client.get("/api/experiments").json()
+    assert len(rows) == 1
+    assert set(rows[0]) == {
+        "experiment_id",
+        "plan_id",
+        "direction_id",
+        "status",
+        "verdict",
+        "created_at",
+    }
+    detail = client.get(f"/api/experiments/{exp_id}").json()
+    assert detail["experiment_id"] == exp_id and detail["verdict"] == "supported"
+    assert set(detail["code"]) == {"model", "train_task"} and "def" in detail["code"]["model"]
+    assert detail["log_tail"] is None or isinstance(detail["log_tail"], str)
+
+
+def test_log_tail_reads_only_the_end_of_a_huge_log(tmp_path: Path) -> None:
+    from research_agent.server.api import _tail
+
+    log = tmp_path / "sandbox.log"
+    log.write_bytes(b"x" * 5_000_000 + b"END")
+    got = _tail(log, 4000)
+    assert len(got) == 4000 and got.endswith("END")
+    short = tmp_path / "short.log"
+    short.write_text("abc")
+    assert _tail(short, 4000) == "abc"
+
+
+def test_api_experiment_failure_still_ends_with_experiment_then_done(
+    tmp_settings: Settings, services: Services
+) -> None:
+    llm = exp_llm(exp_spec_dict(), GOOD_REGIONS, GOOD_REGIONS, GOOD_REGIONS)
+    client = _exp_client(tmp_settings, services, llm, FakeLauncher({}, timed_out=True))
+    res = client.post(EXP_URL, json={})
+    events = _events(client, res.json()["run_id"])
+    assert [n for n, _ in events][-2:] == ["experiment", "done"]
+    assert events[-2][1]["status"] == "failed"
+
+
+def test_api_experiment_exception_emits_error_then_done(
+    tmp_settings: Settings, services: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*a: Any, **k: Any) -> Any:
+        raise RuntimeError("kaput")
+
+    monkeypatch.setattr("research_agent.server.api.run_experiment", boom)
+    client = _exp_client(tmp_settings, services, exp_llm(), _happy_launcher())
+    res = client.post(EXP_URL, json={})
+    events = _events(client, res.json()["run_id"])
+    assert [n for n, _ in events][-2:] == ["error", "done"]
+    assert "kaput" in events[-2][1]["message"]
+    assert client.get("/api/health").json()["active_run_id"] is None
+
+
+def test_api_rejects_unapproved_and_busy(tmp_settings: Settings, services: Services) -> None:
+    client = _exp_client(tmp_settings, services, exp_llm(), _happy_launcher(), status="draft")
+    assert client.post(EXP_URL, json={}).status_code == 400
+    assert client.post("/api/plans/nope/directions/d1/experiment", json={}).status_code == 404
+    assert client.post("/api/plans/plan-1/directions/zz/experiment", json={}).status_code == 404
+    assert client.post(EXP_URL, json={"backend": "jax"}).status_code == 422
+    assert client.get("/api/health").json()["active_run_id"] is None
+
+    assert tmp_settings.plans_dir is not None
+    PlanStore(tmp_settings.plans_dir).save(exp_plan(exp_direction("approved")))
+    bare = TestClient(create_app(tmp_settings, services=services, llm_factory=lambda: exp_llm()))
+    assert bare.post(EXP_URL, json={}).status_code == 400
+
+    gate, entered = threading.Event(), threading.Event()
+
+    class Blocking(FakeLauncher):
+        def run(self, *a: Any, **k: Any) -> Any:
+            entered.set()
+            gate.wait(5)
+            return super().run(*a, **k)
+
+    llm = exp_llm(exp_spec_dict(), GOOD_REGIONS, exp_judge())
+    busy = TestClient(
+        create_app(
+            tmp_settings,
+            services=services,
+            llm_factory=lambda: llm,
+            launcher=Blocking({"smoke": exp_smoke(), "full": exp_full()}),
+        )
+    )
+    first = busy.post(EXP_URL, json={"backend": "torch"})
+    assert first.status_code == 202
+    assert entered.wait(5)
+    health = busy.get("/api/health").json()
+    assert health["active_kind"] == "experiment"
+    assert health["active_experiment_id"] == first.json()["experiment_id"]
+    assert busy.post(EXP_URL, json={}).status_code == 409
+    assert busy.post("/api/ask", json={"question": "q"}).status_code == 409
+    gate.set()
+    _events(busy, first.json()["run_id"])
+    idle = busy.get("/api/health").json()
+    assert (idle["active_kind"], idle["active_experiment_id"]) == (None, None)
+
+
+def test_api_experiment_detail_404(tmp_settings: Settings, services: Services) -> None:
+    client = TestClient(create_app(tmp_settings, services=services))
+    assert client.get("/api/experiments").json() == []
+    assert client.get("/api/experiments/exp-nope").status_code == 404
+    assert client.get("/api/experiments/..%2Fx").status_code == 404

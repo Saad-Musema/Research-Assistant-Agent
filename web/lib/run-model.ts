@@ -3,6 +3,10 @@ import type {
   AgentTask,
   Brief,
   Critique,
+  ExperimentHandoffStep,
+  ExperimentRecord,
+  ExperimentTask,
+  HandoffStep,
   Plan,
   ResearchPlan,
   Step,
@@ -16,7 +20,11 @@ export type StageId =
   | "check"
   | "done"
   | "propose"
-  | "novelty";
+  | "novelty"
+  | "smoke"
+  | "fix"
+  | "run"
+  | "judge";
 export type StageState = "pending" | "active" | "done" | "skipped";
 
 export interface Stage {
@@ -37,6 +45,10 @@ const STAGE_LABEL: Record<StageId, string> = {
   done: "Done",
   propose: "Propose",
   novelty: "Novelty",
+  smoke: "Smoke",
+  fix: "Fix",
+  run: "Run",
+  judge: "Judge",
 };
 
 function stageOf(s: Step): StageId {
@@ -103,6 +115,39 @@ export function derivePlanStages(steps: Step[], live: boolean): RunProgress {
   return { stages, current, rounds: 1 };
 }
 
+const EXPERIMENT_STAGE_ORDER: StageId[] = ["write", "smoke", "fix", "run", "judge", "done"];
+
+/** Stepper for experiment runs: Write, Smoke, Fix, Run, Judge, Done. */
+export function deriveExperimentStages(steps: Step[], live: boolean): RunProgress {
+  const seen = new Set<StageId>();
+  let last: StageId | null = null;
+  for (const s of [...steps].sort((a, b) => a.idx - b.idx)) {
+    let st: StageId | null = null;
+    if (s.kind === "final") st = "done";
+    else if (s.agent === "results_critic") st = "judge";
+    else if (s.kind === "tool" && s.input.name === "sandbox_full") st = "run";
+    else if (s.kind === "tool" && s.input.name === "sandbox_smoke") st = "smoke";
+    else if (s.kind === "llm" && s.agent === "experimenter") st = seen.has("smoke") ? "fix" : "write";
+    else if (last === null && s.kind === "tool") st = "write";
+    if (!st) continue;
+    seen.add(st);
+    last = st;
+  }
+  const finished = seen.has("done");
+  const current = finished ? null : live ? last : null;
+  const lastRank = last ? EXPERIMENT_STAGE_ORDER.indexOf(last) : -1;
+  const stages: Stage[] = EXPERIMENT_STAGE_ORDER.map((id, rank) => {
+    let state: StageState = "pending";
+    if (seen.has(id)) state = "done";
+    // Fix only happens when the smoke test fails; an invalid run also never reaches Run or Judge.
+    if (!seen.has(id) && rank < lastRank) state = "skipped";
+    if (finished && !seen.has(id)) state = "skipped";
+    if (current === id) state = "active";
+    return { id, label: STAGE_LABEL[id], state, round: 1 };
+  });
+  return { stages, current, rounds: 1 };
+}
+
 export interface RunProgress {
   stages: Stage[];
   current: StageId | null;
@@ -156,7 +201,10 @@ export type AgentKey =
   | "writer"
   | "critic"
   | "strategist"
-  | "novelty";
+  | "novelty"
+  | "experimenter"
+  | "sandbox"
+  | "results_critic";
 
 export interface TaskView {
   key: string;
@@ -180,7 +228,18 @@ export interface TaskView {
 }
 
 const asAgent = (a: string): AgentKey =>
-  (["librarian", "scout", "analyst", "writer", "critic", "strategist", "novelty"].includes(a)
+  ([
+    "librarian",
+    "scout",
+    "analyst",
+    "writer",
+    "critic",
+    "strategist",
+    "novelty",
+    "experimenter",
+    "sandbox",
+    "results_critic",
+  ].includes(a)
     ? a
     : "planner") as AgentKey;
 
@@ -215,10 +274,14 @@ function build(
 ): TaskView {
   const work = steps.filter((s) => s.kind === "llm" || s.kind === "tool");
   const handoff = closer && closer.kind === "handoff" ? closer : null;
+  // Crew handoffs carry an AgentTask/AgentResult; experiment handoffs carry a task name.
+  const crew = handoff && isCrewHandoff(handoff) ? handoff : null;
   const planStep = closer && closer.kind === "plan" ? closer : null;
   const errStep = steps.find((s) => s.kind === "error");
-  const agent: AgentKey = handoff
-    ? asAgent(handoff.input.agent)
+  const agent: AgentKey = crew
+    ? asAgent(crew.input.agent)
+    : handoff
+      ? asAgent(handoff.agent)
     : planStep
       ? "planner"
       : steps.length
@@ -243,14 +306,14 @@ function build(
 
   let status: TaskStatus = "running";
   let error: string | null = null;
-  if (handoff) {
-    const r = handoff.output;
+  if (crew) {
+    const r = crew.output;
     if (r.error) {
       status = "error";
       error = r.error;
     } else if (/^stopped/i.test(r.summary)) status = "stopped";
     else status = "done";
-  } else if (planStep || finished) status = "done";
+  } else if (handoff || planStep || finished) status = "done";
   if (errStep && errStep.kind === "error") {
     status = "error";
     error = errStep.output.error;
@@ -273,22 +336,32 @@ function build(
     agent,
     status,
     instruction: handoff
-      ? handoff.input.instruction.replace(/\s*Gather evidence; cite E-ids\.?\s*$/, "")
+      ? handoffInstruction(handoff)
       : planStep
         ? "Break the question into sub-questions and route each one"
         : agent === "strategist"
           ? "Propose falsifiable research directions from the evidence"
           : agent === "novelty"
             ? "Check each direction against the closest prior work"
-            : liveInstruction,
-    summary: handoff ? humanSummary(handoff.output.summary) : null,
-    task: handoff ? handoff.input : null,
-    result: handoff ? handoff.output : null,
+            : agent === "experimenter"
+              ? "Write the model and training code for each condition"
+              : agent === "sandbox"
+                ? "Check the code, then run it in the sandbox"
+                : agent === "results_critic"
+                  ? "Judge the numbers against the hypothesis"
+                  : liveInstruction,
+    summary: crew
+      ? humanSummary(crew.output.summary)
+      : handoff
+        ? experimentHandoffSummary(handoff as ExperimentHandoffStep)
+        : null,
+    task: crew ? crew.input : null,
+    result: crew ? crew.output : null,
     plan: planStep ? planStep.output : null,
     steps: work,
     searches,
     passagesRead: passages,
-    evidenceCount: handoff ? handoff.output.evidence_ids.length : 0,
+    evidenceCount: crew ? crew.output.evidence_ids.length : 0,
     modelCalls,
     tokens,
     elapsedMs: wall(all),
@@ -303,8 +376,13 @@ export interface RunView {
   brief: Brief | null;
   /** Set on plan runs, whose final step carries the plan. */
   plan: ResearchPlan | null;
+  /** Set on experiment runs, whose final step carries the record. */
+  experiment: ExperimentRecord | null;
   hasError: string | null;
 }
+
+// Runs without handoffs: a change to one of these agents closes the previous task.
+const SEGMENT_AGENTS = new Set(["strategist", "novelty", "experimenter", "sandbox", "results_critic"]);
 
 /** Group a flat step list into one view per agent task (a task ends at its handoff). */
 export function groupTasks(steps: Step[]): RunView {
@@ -314,6 +392,7 @@ export function groupTasks(steps: Step[]): RunView {
   let critique: Critique | null = null;
   let brief: Brief | null = null;
   let plan: ResearchPlan | null = null;
+  let experiment: ExperimentRecord | null = null;
   let hasError: string | null = null;
   let round = 1;
   let wroteOrChecked = false;
@@ -328,6 +407,10 @@ export function groupTasks(steps: Step[]): RunView {
         plan = s.output;
         if (buf.length) tasks.push(build(`seg-${buf[0].idx}`, buf, null, round, "planner", true));
         buf = [];
+      } else if ("experiment_id" in s.output) {
+        experiment = s.output;
+        if (buf.length) tasks.push(build(`seg-${buf[0].idx}`, buf, null, round, "planner", true));
+        buf = [];
       } else brief = s.output;
       continue;
     }
@@ -337,7 +420,7 @@ export function groupTasks(steps: Step[]): RunView {
       continue;
     }
     if (s.kind === "handoff") {
-      const a = s.input.agent;
+      const a = isCrewHandoff(s) ? s.input.agent : s.agent;
       if ((a === "librarian" || a === "scout") && wroteOrChecked) {
         round += 1;
         wroteOrChecked = false;
@@ -349,7 +432,7 @@ export function groupTasks(steps: Step[]): RunView {
     }
     if (s.kind === "error") hasError = s.output.error;
     // Plan runs have no handoffs: a change of agent closes the previous task.
-    if (buf.length && s.agent !== buf[0].agent && (s.agent === "strategist" || s.agent === "novelty")) {
+    if (buf.length && s.agent !== buf[0].agent && SEGMENT_AGENTS.has(s.agent)) {
       tasks.push(build(`seg-${buf[0].idx}`, buf, null, round, "planner", true));
       buf = [];
     }
@@ -357,7 +440,8 @@ export function groupTasks(steps: Step[]): RunView {
   }
   if (buf.length) tasks.push(build(`live-${buf[0].idx}`, buf, null, round, "planner"));
   if (plan) summarizePlanTasks(tasks, plan);
-  return { tasks, critique, brief, plan, hasError };
+  if (experiment) summarizeExperimentTasks(tasks, experiment);
+  return { tasks, critique, brief, plan, experiment, hasError };
 }
 
 function summarizePlanTasks(tasks: TaskView[], plan: ResearchPlan) {
@@ -369,6 +453,19 @@ function summarizePlanTasks(tasks: TaskView[], plan: ResearchPlan) {
       const done = plan.directions.filter((d) => d.novelty?.verdict === "done_before").length;
       t.summary = `Checked ${noun(plan.directions.filter((d) => d.novelty).length)} against prior work, ${done} already done before`;
     }
+  }
+}
+
+function summarizeExperimentTasks(tasks: TaskView[], rec: ExperimentRecord) {
+  let writes = 0;
+  const lastSandbox = tasks.map((t) => t.agent).lastIndexOf("sandbox");
+  for (const [i, t] of tasks.entries()) {
+    // The first Experimenter task writes the code; later ones rewrite it after a failed check.
+    if (t.agent === "experimenter" && writes++ > 0)
+      t.instruction = "Rewrite the code after the sandbox rejected it";
+    if (t.agent === "results_critic" && rec.verdict) t.summary = `Verdict: ${rec.verdict}`;
+    if (i === lastSandbox && (rec.status === "invalid" || rec.status === "failed") && rec.reason)
+      t.summary = rec.reason;
   }
 }
 
@@ -425,4 +522,46 @@ export function groupSources(brief: Brief): SourceGroup[] {
 const ARXIV_ID = /^\d{4}\.\d{4,5}(v\d+)?$/;
 export function arxivUrl(docId: string): string | null {
   return ARXIV_ID.test(docId) ? `https://arxiv.org/abs/${docId}` : null;
+}
+
+
+const EXPERIMENT_TASK_TEXT: Record<ExperimentTask["task"], string> = {
+  spec: "Turn the hypothesis into an experiment spec",
+  write_regions: "Write the model and training code",
+  fix: "Fix the code after the sandbox rejected it",
+  judge: "Judge the numbers against the hypothesis",
+};
+
+/** One readable line for any handoff, crew task or experiment task. */
+export function handoffInstruction(step: HandoffStep | ExperimentHandoffStep): string {
+  const input = step.input as Partial<AgentTask & ExperimentTask>;
+  if (typeof input.instruction === "string")
+    return input.instruction.replace(/\s*Gather evidence; cite E-ids\.?\s*$/, "");
+  if (input.task && input.task in EXPERIMENT_TASK_TEXT) {
+    const base = EXPERIMENT_TASK_TEXT[input.task];
+    const first = input.problems?.[0];
+    return first ? `${base}: ${first}` : base;
+  }
+  return "";
+}
+
+function isCrewHandoff(step: HandoffStep | ExperimentHandoffStep): step is HandoffStep {
+  return typeof (step.input as Partial<AgentTask>).instruction === "string";
+}
+
+function experimentHandoffSummary(step: ExperimentHandoffStep): string | null {
+  const o = step.output ?? {};
+  switch (step.input.task) {
+    case "spec": {
+      const conds = Array.isArray(o.conditions) ? o.conditions.length : 0;
+      return `${String(o.backend ?? "")} on ${String(o.benchmark ?? "").replace("_", " ")}, ${conds} conditions`;
+    }
+    case "write_regions":
+    case "fix":
+      return `model ${Number(o.model ?? 0)} lines, train_task ${Number(o.train_task ?? 0)} lines`;
+    case "judge":
+      return typeof o.verdict === "string" ? `Verdict: ${o.verdict}` : null;
+    default:
+      return null;
+  }
 }

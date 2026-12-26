@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": ".venv/bin/ra",
+      "runtimeArgs": ["serve", "--port", "8020"],
+      "port": 8020,
+      "autoPort": false
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["NEXT_PUBLIC_API_URL=http://localhost:8020", "npm", "--prefix", "web", "run", "dev", "--", "--port", "3020"],
+      "port": 3020,
+      "autoPort": false
+    }
+  ]
+}

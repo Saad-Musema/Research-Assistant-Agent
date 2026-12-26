@@ -18,7 +18,7 @@ class Chunk:
 class DocMeta:
     doc_id: str
     title: str
-    origin: Literal["file", "arxiv"]
+    origin: Literal["file", "arxiv", "experiment"]
     path: str | None
     authors: tuple[str, ...] = ()
     year: int | None = None

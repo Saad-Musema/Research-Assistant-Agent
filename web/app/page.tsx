@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import PlanView from "@/components/PlanView";
 import RunView from "@/components/RunView";
@@ -97,6 +98,7 @@ export default function AskPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const stream = useRunStream();
   const toast = useToast();
+  const router = useRouter();
 
   const live = submitting || stream.phase === "live";
   const started = stream.phase !== "idle";
@@ -120,7 +122,9 @@ export default function AskPage() {
     const t = qs.get("mode") === "plan" ? setTimeout(() => setMode("plan"), 0) : undefined;
     getHealth().then(
       (h) => {
-        if (!cancelled && h.active_run_id) {
+        if (!cancelled && h.active_run_id && h.active_kind === "experiment") {
+          router.replace(`/experiments/${encodeURIComponent(h.active_experiment_id ?? "live")}?run=${encodeURIComponent(h.active_run_id)}`);
+        } else if (!cancelled && h.active_run_id) {
           setNotice("A run is in progress. Showing it live.");
           const kind = h.active_kind === "plan" ? "plan" : "ask";
           setMode(kind);
@@ -134,7 +138,7 @@ export default function AskPage() {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [start]);
+  }, [start, router]);
 
   async function submit(e?: React.FormEvent, text?: string) {
     e?.preventDefault();
@@ -154,7 +158,9 @@ export default function AskPage() {
         setNotice(`Another run is already in progress, so your ${wanted} was not started. Showing the running one.`);
         try {
           const h = await getHealth();
-          if (h.active_run_id) {
+          if (h.active_run_id && h.active_kind === "experiment") {
+            router.push(`/experiments/${encodeURIComponent(h.active_experiment_id ?? "live")}?run=${encodeURIComponent(h.active_run_id)}`);
+          } else if (h.active_run_id) {
             const kind = h.active_kind === "plan" ? "plan" : "ask";
             setMode(kind);
             setRunKind(kind);

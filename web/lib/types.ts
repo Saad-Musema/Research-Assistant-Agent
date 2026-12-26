@@ -120,6 +120,18 @@ export type HandoffStep = StepBase & {
   input: AgentTask;
   output: AgentResult;
 };
+export interface ExperimentTask {
+  task: "spec" | "write_regions" | "fix" | "judge";
+  direction?: string;
+  problems?: string[];
+}
+// Experimenter and Results Critic handoffs: the output is the spec, region line counts or the
+// judgement, depending on the task.
+export type ExperimentHandoffStep = StepBase & {
+  kind: "handoff";
+  input: ExperimentTask;
+  output: Record<string, unknown>;
+};
 export type LlmStep = StepBase & {
   kind: "llm";
   input: Message[];
@@ -136,6 +148,8 @@ export type CritiqueStep = StepBase & {
   output: Critique;
 };
 export type FinalStep = StepBase & { kind: "final"; input: string; output: Brief };
+/** The last step of an experiment run carries the finished record. */
+export type ExperimentFinalStep = StepBase & { kind: "final"; input: string; output: ExperimentRecord };
 /** The last step of a plan run carries the whole plan. */
 export type PlanFinalStep = StepBase & { kind: "final"; input: string; output: ResearchPlan };
 export type ErrorStep = StepBase & {
@@ -147,11 +161,13 @@ export type ErrorStep = StepBase & {
 export type Step =
   | PlanStep
   | HandoffStep
+  | ExperimentHandoffStep
   | LlmStep
   | ToolStep
   | CritiqueStep
   | FinalStep
   | PlanFinalStep
+  | ExperimentFinalStep
   | ErrorStep;
 
 export interface RunTotals {
@@ -215,7 +231,7 @@ export interface RunSummary {
   created_at: string;
   status: BriefStatus | null;
   totals: RunTotals;
-  kind?: "ask" | "plan";
+  kind?: "ask" | "plan" | "experiment";
 }
 
 export interface RunDetail {
@@ -232,14 +248,17 @@ export interface Health {
   chunks: number;
   replay: boolean;
   active_run_id: string | null;
-  active_kind?: "ask" | "plan" | null;
+  active_kind?: "ask" | "plan" | "experiment" | null;
   active_plan_id?: string | null;
+  active_experiment_id?: string | null;
+  /** False when the experiment environment (experiments/.venv, MNIST) is not set up. */
+  experiments_ready?: boolean;
 }
 
 export interface DocMeta {
   doc_id: string;
   title: string;
-  origin: "file" | "arxiv";
+  origin: "file" | "arxiv" | "experiment";
   path: string | null;
   authors: string[];
   year: number | null;
@@ -301,6 +320,7 @@ export interface StreamHandlers {
   onStep?: (step: Step) => void;
   onBrief?: (brief: Brief) => void;
   onPlan?: (plan: ResearchPlan) => void;
+  onExperiment?: (record: ExperimentRecord) => void;
   onError?: (message: string) => void;
   onDone?: () => void;
 }
@@ -325,6 +345,100 @@ export interface Novelty {
   verified?: boolean;
 }
 
+export type ExperimentVerdict = "supported" | "refuted" | "inconclusive";
+export type DirectionExperimentVerdict = ExperimentVerdict | "invalid" | "failed";
+export type ExperimentStatus =
+  | "queued"
+  | "writing"
+  | "smoke"
+  | "fixing"
+  | "running"
+  | "judging"
+  | "done"
+  | "failed"
+  | "invalid";
+
+export interface Condition {
+  name: string;
+  params: Record<string, number | string | boolean>;
+  is_baseline: boolean;
+}
+
+export interface ExperimentSpec {
+  backend: "fabricpc" | "torch";
+  benchmark: "split_mnist" | "permuted_mnist";
+  n_tasks: number;
+  epochs_per_task: number;
+  batch_size: number;
+  conditions: Condition[];
+  primary_metric: "acc" | "bwt" | "forgetting";
+  expected_direction: "higher" | "lower";
+  rationale: string;
+}
+
+export interface RunResultOut {
+  condition: string;
+  seed: number;
+  acc_matrix: (number | null)[][];
+  acc: number | null;
+  bwt: number | null;
+  forgetting: number | null;
+  params: number | null;
+  seconds: number | null;
+  task1_acc_after_task1: number | null;
+  check_failures: string[];
+}
+
+export interface ConditionSummary {
+  name: string;
+  mean: number;
+  std: number;
+  n: number;
+  diff_vs_baseline: number | null;
+  clear: boolean | null;
+  acc_mean?: number | null;
+  learning_acc_mean?: number | null;
+  note?: string | null;
+}
+
+export interface ExperimentRecord {
+  experiment_id: string;
+  plan_id: string;
+  direction_id: string;
+  spec: ExperimentSpec;
+  code_hash: string;
+  lock_hash: string;
+  status: ExperimentStatus;
+  reason: string | null;
+  fix_attempts: number;
+  results: RunResultOut[];
+  summary: ConditionSummary[];
+  verdict: ExperimentVerdict | null;
+  verdict_text: string | null;
+  code_matches_hypothesis: boolean | null;
+  run_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The two regions the Experimenter writes; the rest of the learner file is fixed harness code. */
+export type CodeRegion = "model" | "train_task";
+
+/** GET /api/experiments/{id}: the record plus the generated code and the end of the sandbox log. */
+export interface ExperimentDetail extends ExperimentRecord {
+  code?: Partial<Record<CodeRegion, string>> | null;
+  log_tail?: string | null;
+}
+
+export interface ExperimentListItem {
+  experiment_id: string;
+  plan_id: string;
+  direction_id: string;
+  status: ExperimentStatus;
+  verdict: ExperimentVerdict | null;
+  created_at: string;
+}
+
 export interface Direction {
   id: string;
   title: string;
@@ -341,6 +455,8 @@ export interface Direction {
   prior_work: PriorWork[];
   status: DirectionStatus;
   note: string | null;
+  experiment_id?: string | null;
+  experiment_verdict?: DirectionExperimentVerdict | null;
 }
 
 export interface ResearchPlan {

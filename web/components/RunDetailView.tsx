@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { ExperimentView } from "@/components/ExperimentPanel";
 import PlanView from "@/components/PlanView";
 import RunView from "@/components/RunView";
 import { getPlan, getRun, replayGapMs } from "@/lib/api";
@@ -50,7 +51,7 @@ export default function RunDetailView({ runId }: { runId: string }) {
 
   // A plan run's final step holds the plan as drafted; later edits live in the store.
   const finalOut = steps?.find((s) => s.kind === "final")?.output;
-  const planId = finalOut && "plan_id" in finalOut ? finalOut.plan_id : null;
+  const planId = finalOut && "plan_id" in finalOut && "directions" in finalOut ? finalOut.plan_id : null;
   const [stored, setStored] = useState<{ id: string; plan: ResearchPlan | null } | null>(null);
   useEffect(() => {
     if (!planId) return;
@@ -79,6 +80,40 @@ export default function RunDetailView({ runId }: { runId: string }) {
   }
 
   const { run } = data;
+  // An experiment run keeps its record on the final step.
+  const expStep = run.steps.find((s) => s.kind === "final" && "experiment_id" in s.output);
+  const rec = expStep && expStep.kind === "final" && "experiment_id" in expStep.output ? expStep.output : null;
+  if (rec || run.steps.some((s) => s.agent === "experimenter")) {
+    return (
+      <ExperimentView
+        title={run.question}
+        record={running ? stream.experiment : rec}
+        steps={running && stream.steps.length ? stream.steps : run.steps}
+        live={running}
+        elapsedMs={running ? stream.elapsedMs : undefined}
+        error={running ? stream.error : null}
+        meta={
+          <div className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+            <Link href="/runs" className="hover:text-foreground">
+              &larr; All runs
+            </Link>
+            <span aria-hidden>·</span>
+            <span>{fmtDate(run.created_at)}</span>
+            <span aria-hidden>·</span>
+            <span className="font-mono">{run.run_id}</span>
+            {rec && (
+              <>
+                <span aria-hidden>·</span>
+                <Link href={`/experiments/${encodeURIComponent(rec.experiment_id)}`} className="hover:text-foreground">
+                  Open the experiment
+                </Link>
+              </>
+            )}
+          </div>
+        }
+      />
+    );
+  }
   // A plan run keeps its plan on the final step.
   const planStep = run.steps.find((s) => s.kind === "final" && "directions" in s.output);
   if (planStep && planStep.kind === "final" && "directions" in planStep.output) {

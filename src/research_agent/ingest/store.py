@@ -28,7 +28,7 @@ def _doc(row: tuple) -> DocMeta:
     return DocMeta(
         doc_id,
         title,
-        cast(Literal["file", "arxiv"], origin),
+        cast(Literal["file", "arxiv", "experiment"], origin),
         path,
         tuple(json.loads(authors_json)),
         year,

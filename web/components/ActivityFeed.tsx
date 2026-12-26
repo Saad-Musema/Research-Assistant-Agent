@@ -46,6 +46,8 @@ function argText(args: Record<string, unknown>): string {
 
 function StepRow({ step }: { step: Step }) {
   if (step.kind === "tool") {
+    // Sandbox calls take no arguments worth showing; their output is the result.
+    const detail = step.agent === "sandbox" ? step.output : argText(step.input.arguments ?? {});
     const extra =
       step.input.name === "read_chunk" && step.input.arguments?.neighbors
         ? ` +${String(step.input.arguments.neighbors)} neighbours`
@@ -55,8 +57,8 @@ function StepRow({ step }: { step: Step }) {
         <span className="shrink-0 rounded bg-surface-2 px-1.5 py-px font-mono text-[11px]">
           {step.input.name}
         </span>
-        <span className="min-w-0 flex-1 truncate text-muted" title={argText(step.input.arguments ?? {})}>
-          {clip(argText(step.input.arguments ?? {}), 90)}
+        <span className="min-w-0 flex-1 truncate text-muted" title={detail}>
+          {clip(detail, 90)}
           {extra}
         </span>
         <span className="shrink-0 tabular-nums text-muted">{fmtMs(step.latency_ms)}</span>

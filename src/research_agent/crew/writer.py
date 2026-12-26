@@ -32,7 +32,8 @@ class Writer:
             return Draft(answer_markdown=NO_EVIDENCE, claims=[], gaps=[question], refused=True)
         parts = [
             f"Question: {question}",
-            f"Evidence:\n{evidence.render(total_chars=PROMPT_EVIDENCE_CHARS, first=priority)}",
+            "Evidence:\n"
+            + evidence.render(total_chars=PROMPT_EVIDENCE_CHARS, first=priority, query=question),
         ]
         if comparison:
             rows = "\n".join(

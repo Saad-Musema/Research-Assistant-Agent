@@ -1,4 +1,5 @@
-import type { Step } from "./types";
+import type { HandoffStep, Step } from "./types";
+import { handoffInstruction } from "./run-model";
 
 export function fmtTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
@@ -125,25 +126,30 @@ export function describeStep(s: Step): StepLabel {
       return { title: "Critique", detail: parts.join(", "), tags: [] };
     }
     case "handoff": {
-      const r = s.output;
+      if (!("instruction" in s.input)) {
+        return { title: "Handoff", detail: clip(handoffInstruction(s), 240), tags: [] };
+      }
+      const r = (s as HandoffStep).output;
       const tail = r.ok ? "" : ` [failed: ${r.error ?? "error"}]`;
       return {
         title: "Handoff",
         detail: clip(
-          `${s.input.instruction} → ${r.summary} (${r.evidence_ids.length} evidence)${tail}`,
+          `${(s as HandoffStep).input.instruction} → ${r.summary} (${r.evidence_ids.length} evidence)${tail}`,
           240,
         ),
         tags: r.ok ? [] : ["failed"],
       };
     }
     case "final":
-      return "directions" in s.output
-        ? {
-            title: "Final",
-            detail: `${s.output.directions.length} research directions`,
-            tags: [],
-          }
-        : { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
+      if ("directions" in s.output)
+        return { title: "Final", detail: `${s.output.directions.length} research directions`, tags: [] };
+      if ("experiment_id" in s.output)
+        return {
+          title: "Final",
+          detail: `experiment ${s.output.status}${s.output.verdict ? `, ${s.output.verdict}` : ""}`,
+          tags: [],
+        };
+      return { title: "Final", detail: `status: ${s.output.status}`, tags: [] };
     case "error":
       return {
         title: "Error",

@@ -16,6 +16,9 @@ replayable offline from a cache, and exportable as Markdown, BibTeX, HTML or PDF
 - **Research direction plans.** A Strategist proposes 2–4 directions grounded in evidence; a Novelty
   Critic searches for the closest prior work and returns *done before*, *incremental*, or
   *no closer prior work found in &lt;scope&gt;*. Checks that could not finish say **Not verified**.
+- **Experiments.** An approved direction becomes a small, sandboxed continual-learning experiment
+  (FabricPC predictive coding or PyTorch, Split/Permuted MNIST, 3 seeds) that the crew writes, runs
+  and judges by itself. The verdict and numbers come back as a library document later briefs can cite.
 - **Export.** Markdown, BibTeX (one entry per cited paper), JSON, a self-contained HTML snapshot (no
   scripts, no external links), and a print-ready page for PDF. Every export carries a methods appendix:
   model, calls, tokens, latency, claims supported.
@@ -80,6 +83,45 @@ was skipped.
 
 A plan made from a recorded brief costs at most 8 model calls.
 
+## How an experiment is run
+
+An approved plan direction can be turned into a small experiment without anyone reviewing code:
+
+1. **Spec.** The Experimenter maps the hypothesis to a typed spec: backend (FabricPC or PyTorch),
+   benchmark (Split or Permuted MNIST), a baseline plus up to 3 variants, the primary metric and the
+   direction that would support the hypothesis.
+2. **Code.** It writes only two marked regions of a fixed skeleton: the model and the per-task
+   training step. Everything else in the file is restored from the template.
+3. **Static check.** An AST allowlist rejects file and network access, private and dunder access
+   (except a class's own `__init__`/`__call__` and `super().__init__()`), and patching of imported
+   modules.
+4. **Smoke run, then up to 2 fixes.** One seed, one epoch, in the sandbox. Crashes and failed checks
+   go back to the Experimenter with the traceback.
+5. **Full run.** Every condition × 3 seeds, one sandboxed process each (5 min per run, 15 min total).
+6. **Judge.** The Results Critic checks that the code and spec actually test the hypothesis. The
+   verdict itself is computed in code: *supported* or *refuted* only if the difference is larger than
+   twice the larger seed spread, in a consistent direction, and (for forgetting or backward transfer)
+   the variant still learns about as well as the baseline. Otherwise *inconclusive*.
+7. **Record.** Finished experiments are added to the library as a document; failed and invalid ones
+   never are.
+
+**How it stays honest.** The sandboxed process never sees test labels. A trusted parent process sends
+it each task's training data only when it moves on, collects its test-image predictions over a pipe,
+and computes the accuracy matrix and metrics itself: average accuracy, backward transfer (Lopez-Paz &
+Ranzato, 2017) and forgetting. The macOS sandbox denies network, process spawning and writes outside
+the run's work folder; output sizes and run times are capped. Every exploit found in review (stack
+walking to the labels, rewriting predictions, planting modules, patching numpy) is a regression test.
+
+Set it up once (creates the pinned experiment environment and asks before downloading MNIST):
+
+```bash
+.venv/bin/ra experiments-setup
+```
+
+```bash
+.venv/bin/ra experiment <plan_id> <direction_id> --backend fabricpc
+```
+
 ## Results so far
 
 These are honest, small-sample numbers from a free-tier model. Nothing below is a benchmark.
@@ -105,6 +147,23 @@ paper fixed it. *Caveat:* the cap was chosen on these same 20 questions.
 | "Has anyone combined predictive coding with continual learning…?" | `supported`, 5 citations | 9 | 34.8k / 2.6k | ~2 min |
 | "Is there any work on predictive coding in BERT models?" (with arXiv) | `partial`, says no such work found | 25 | 93.2k / 6.7k | ~3.5 min |
 | Plan: "Reduce catastrophic forgetting with predictive coding" (from the first run) | 3 directions, all verified *incremental* with cited prior work | 7 | 13.4k / 8.0k | ~2 min |
+
+**First autonomous experiment.** The plan's direction d1 hypothesised that an intermediate sparsity
+level in a predictive-coding network minimises forgetting. The crew wrote a FabricPC network with a
+k-winners-take-all hidden layer (200 units), ran it on 5-task Split MNIST with 2 epochs per task and
+3 seeds, and judged it with no fix attempts, in 3 model calls and about 100 s:
+
+| Condition | Forgetting (mean ± std, n = 3) | Diff vs dense |
+|---|---|---|
+| dense (baseline) | 0.4875 ± 0.0093 | — |
+| k = 10 | 0.4854 ± 0.0096 | −0.002 |
+| k = 50 | 0.4903 ± 0.0121 | +0.003 |
+| k = 100 | 0.4858 ± 0.0051 | −0.002 |
+
+Verdict: **inconclusive**. Forgetting is flat across sparsity levels, and every difference is far
+inside the seed spread. That is a null result at this scale (one hidden layer, 3 seeds), not
+evidence against the idea in general. The result is now a library document and is the top search
+hit for "does sparsity reduce forgetting in predictive coding networks".
 
 **Not yet measured:**
 - **The full answer eval** (`ra eval`, 25 questions including 5 the library cannot answer, about 375
@@ -181,6 +240,7 @@ cache keys, so they are real samples rather than replays.
 | `plan GOAL` | Draft research directions; `--from-run ID`, `--no-arxiv`, `--json` |
 | `plans`, `plan-show ID`, `plan-set ID DIR approved\|rejected` | Review plans; notes are kept unless changed |
 | `export RUN_ID`, `export-plan ID` | Markdown, BibTeX, JSON or HTML |
+| `experiments-setup`, `experiment PLAN DIR`, `experiments`, `experiment-show ID` | Set up, run and inspect sandboxed experiments |
 | `eval DATASET`, `eval-novelty DATASET` | Answer quality and novelty-check accuracy |
 | `trace RUN_ID` | Static HTML timeline of a run |
 | `info`, `serve` | Library status; HTTP API for the web app |
@@ -210,7 +270,7 @@ uv run pytest -q
 cd web && npm run lint && node --experimental-strip-types scripts/check-references.ts && npm run build
 ```
 
-The suite runs 353 tests offline in about 5 s, using a scripted fake model, a hash embedder and a fake
+The suite runs 682 tests offline in about 30 s, using a scripted fake model, a hash embedder and a fake
 arXiv client. It includes known-answer tests for RRF, the metrics and percentiles; regression tests for
 concurrency, prompt-injected evidence, cache replay and BibTeX/HTML escaping; and one shared JSON
 fixture for citation labelling that both the Python and TypeScript implementations must pass.

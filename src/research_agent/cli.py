@@ -19,6 +19,7 @@ from research_agent.app import (
     load_run_bundle,
 )
 from research_agent.app import make_plan as run_make_plan
+from research_agent.app import run_experiment as run_exp
 from research_agent.config import get_settings
 from research_agent.crew.messages import Brief
 from research_agent.crew.plan_messages import DirectionStatus, ResearchPlan
@@ -30,6 +31,9 @@ from research_agent.eval.novelty import (
 )
 from research_agent.eval.novelty import report_path as novelty_report_path
 from research_agent.eval.runner import EvalReport, report_path, run_eval
+from research_agent.experiments.setup import setup_experiment_env
+from research_agent.experiments.spec import ExperimentRecord
+from research_agent.experiments.store import ExperimentStore
 from research_agent.export import render_export
 from research_agent.export.plan import plan_to_html, plan_to_markdown
 from research_agent.ingest.ingestor import skip_reason
@@ -497,6 +501,123 @@ def _dir_stats(path: Path | None) -> tuple[int, int]:
         return 0, 0
     files = [p for p in path.rglob("*") if p.is_file()]
     return len(files), sum(p.stat().st_size for p in files)
+
+
+@app.command("experiments-setup")
+def experiments_setup(
+    yes: Annotated[bool, typer.Option("--yes", help="Approve the MNIST download")] = False,
+) -> None:
+    """Create the experiment environment and fetch MNIST (asks before downloading)."""
+
+    def approve(url: str, size: int) -> bool:
+        return yes or typer.confirm(f"Download {url} ({size / 1e6:.1f} MB)?")
+
+    try:
+        env = setup_experiment_env(get_settings(), approve_download=approve)
+    except (RuntimeError, ValueError) as exc:
+        err.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"python: {env.python}\nlock: {env.lock_hash[:12]}\nmnist: {env.mnist}")
+
+
+class _Backend(StrEnum):
+    fabricpc = "fabricpc"
+    torch = "torch"
+
+
+_VERDICT_COLOUR = {"supported": "green", "refuted": "red", "inconclusive": "yellow"}
+
+
+def _experiment_store() -> ExperimentStore:
+    return ExperimentStore(get_settings().experiments_dir / "runs")
+
+
+def _render_experiment(rec: ExperimentRecord) -> None:
+    colour = _VERDICT_COLOUR.get(rec.verdict or "", "white")
+    console.print(f"[bold]{rec.experiment_id}[/bold]  plan {rec.plan_id} / {rec.direction_id}")
+    console.print(f"status: {rec.status}  verdict: [{colour}]{rec.verdict or '-'}[/]")
+    if rec.reason:
+        console.print(f"reason: {escape(rec.reason)}", highlight=False)
+    spec = rec.spec
+    console.print(
+        f"{spec.backend} / {spec.benchmark} ({spec.n_tasks} tasks) · "
+        f"primary {spec.primary_metric}, expected {spec.expected_direction}",
+        highlight=False,
+    )
+    if rec.summary:
+        table = Table("condition", "mean", "std", "n", "diff vs baseline", "clear")
+        for c in rec.summary:
+            diff = "" if c.diff_vs_baseline is None else f"{c.diff_vs_baseline:+.4f}"
+            table.add_row(c.name, f"{c.mean:.4f}", f"{c.std:.4f}", str(c.n), diff, str(c.clear))
+        console.print(table)
+    if rec.verdict_text:
+        console.print(escape(rec.verdict_text), highlight=False)
+
+
+@app.command()
+def experiment(
+    plan_id: str,
+    direction_id: str,
+    backend: Annotated[
+        _Backend | None, typer.Option("--backend", help="Force the learner backend")
+    ] = None,
+    replay: Annotated[bool, typer.Option(help="Serve LLM calls from the cache only")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Print only the record JSON")] = False,
+) -> None:
+    """Run a small sandboxed experiment for an approved direction of a plan."""
+    settings = get_settings()
+    try:
+        llm = make_llm(settings, replay)
+    except ValueError as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(2) from e
+    services = build_services(settings)
+    try:
+        rec, path = run_exp(
+            settings,
+            plan_id,
+            direction_id,
+            llm=llm,
+            services=services,
+            backend=backend.value if backend else None,
+        )
+    except ReplayMiss as e:
+        err.print(REPLAY_MISS_MSG, highlight=False)
+        raise typer.Exit(3) from e
+    except KeyError as e:
+        err.print(f"[red]No plan or direction: {escape(plan_id)} {escape(direction_id)}[/red]")
+        raise typer.Exit(1) from e
+    except (ValueError, RuntimeError) as e:
+        err.print(f"[red]{escape(str(e))}[/red]")
+        raise typer.Exit(1) from e
+    if json_out:
+        sys.stdout.write(rec.model_dump_json(indent=2) + "\n")
+        return
+    _render_experiment(rec)
+    console.print(f"\nTrace: {path}", highlight=False)
+
+
+@app.command()
+def experiments() -> None:
+    """List saved experiments."""
+    table = Table("experiment", "plan", "direction", "status", "verdict", "created")
+    for col in table.columns[:1] + table.columns[3:5]:
+        col.no_wrap = True
+    for r in _experiment_store().list():
+        table.add_row(
+            r.experiment_id, r.plan_id, r.direction_id, r.status, r.verdict or "", r.created_at
+        )
+    console.print(table)
+
+
+@app.command("experiment-show")
+def experiment_show(experiment_id: str) -> None:
+    """Show one experiment."""
+    rec = _experiment_store().get(experiment_id)
+    if rec is None:
+        err.print(f"[red]No experiment {escape(experiment_id)}[/red]")
+        raise typer.Exit(1)
+    _render_experiment(rec)
 
 
 @app.command()

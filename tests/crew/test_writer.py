@@ -1,5 +1,6 @@
 import pytest
 
+from research_agent.crew.analyst import Analyst
 from research_agent.crew.base import Budget, BudgetExceeded
 from research_agent.crew.evidence import EvidenceStore
 from research_agent.crew.writer import Writer
@@ -53,3 +54,36 @@ def test_writer_records_output_on_span() -> None:
     Writer(FakeLLM([fake_text(DRAFT)]), rec, Budget(5, 5)).write("q?", _store(), [], [])
     step = rec.run().steps[0]
     assert step.kind == "llm" and step.output["text"] == DRAFT
+
+
+@pytest.mark.parametrize("agent", ["writer", "analyst"])
+def test_late_arxiv_passages_reach_synthesis_after_noisy_searches(agent: str) -> None:
+    evidence = EvidenceStore()
+    for i in range(35):
+        evidence.add_chunk(
+            Chunk(f"old:{i}", "old", i, "Predictive coding and continual learning. " * 40, 1, None),
+            DocMeta("old", "Predictive coding review", "file", None),
+        )
+    for i, title in enumerate(
+        [
+            "Compiling Known Rules: Weight-Space Programming",
+            "Weight-space programming for auditing networks",
+        ]
+    ):
+        evidence.add_chunk(
+            Chunk(
+                f"new{i}:0", f"new{i}", 0, "A writer constructs neural network weights.", 1, None
+            ),
+            DocMeta(f"new{i}", title, "arxiv", None),
+        )
+    priority = [e.eid for e in evidence.all()]
+    question = "How can we create models trained with weight space programming?"
+    llm = FakeLLM([fake_text(DRAFT if agent == "writer" else '{"rows": []}')])
+    recorder, budget = RunRecorder(question, {}), Budget(5, 5)
+    if agent == "writer":
+        Writer(llm, recorder, budget).write(question, evidence, [], [], priority=priority)
+    else:
+        Analyst(llm, recorder, budget).compare(question, evidence, priority)
+    shown = llm.calls[0][-1].content
+    assert 'id="E36"' in shown and 'id="E37"' in shown
+    assert len(shown) < 25000

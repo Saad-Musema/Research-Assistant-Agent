@@ -1,0 +1,40 @@
+(version 1)
+(deny default)
+
+; only the experiment interpreter may be executed, and it may not fork
+(allow process-exec
+  (literal (param "PYTHON"))
+  (literal (param "PYTHON_REAL"))
+  (literal (param "PYTHON_APP")))
+(allow signal (target self))
+(allow sysctl-read)
+
+; no network of any kind
+(deny network*)
+
+; reads: system libraries, interpreter and env, harness, the run's learner and scratch dir;
+; all task data arrives over the parent's pipe
+(allow file-read*
+  (literal "/")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/System")
+  (subpath "/Library/Frameworks")
+  (subpath "/Library/Preferences")
+  (subpath "/private/var/db")
+  (subpath "/private/etc")
+  (subpath "/dev")
+  (subpath (param "PY_PREFIX"))
+  (subpath (param "PY_BASE_PREFIX"))
+  (subpath (param "HARNESS_ROOT"))
+  (subpath (param "RUN_DIR")))
+(allow file-map-executable
+  (subpath "/usr/lib")
+  (subpath "/System")
+  (subpath (param "PY_PREFIX"))
+  (subpath (param "PY_BASE_PREFIX")))
+
+; writes: the run's scratch directory only; results travel over the pipe
+(allow file-write*
+  (subpath (param "WORK_DIR"))
+  (literal "/dev/null"))
