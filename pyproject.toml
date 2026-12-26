@@ -1,0 +1,64 @@
+[project]
+name = "research-agent"
+version = "0.1.0"
+description = "Multi-agent research crew over a local paper library"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2",
+    "pydantic-settings",
+    "faiss-cpu",
+    "sentence-transformers",
+    "rank-bm25",
+    "pymupdf",
+    "python-docx",
+    "arxiv",
+    "openai",
+    "anthropic",
+    "typer",
+    "rich",
+    "pyyaml",
+    "numpy",
+    "fastapi>=0.163.2",
+    "uvicorn[standard]>=0.54.0",
+    "python-multipart>=0.0.34",
+    "sse-starlette>=3.7.0",
+]
+
+[project.scripts]
+ra = "research_agent.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+    "httpx>=0.28.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/research_agent"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = false
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["rank_bm25", "arxiv"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+filterwarnings = [
+    "ignore:builtin type swigvarlink:DeprecationWarning",
+    "ignore:builtin type SwigPyPacked:DeprecationWarning",
+    "ignore:builtin type SwigPyObject:DeprecationWarning",
+]

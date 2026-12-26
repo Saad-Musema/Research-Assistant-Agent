@@ -1,0 +1,142 @@
+# Demo eval set over eval/corpus.txt. Facts checked against the paper text on 2026-11-18.
+# answerable: false items are on-topic but absent from every library paper.
+
+- id: pc-cl-combined
+  question: Has anyone combined predictive coding with continual learning to reduce catastrophic forgetting?
+  answerable: true
+  expected_doc_ids: ["2407.17305", "1810.09391"]
+  expected_keywords: ["Hebbian", "predictive coding", "continual"]
+
+- id: ewc-mechanism
+  question: How does Elastic Weight Consolidation protect parameters that matter for earlier tasks?
+  answerable: true
+  expected_doc_ids: ["1612.00796"]
+  expected_keywords: ["Fisher information", "quadratic penalty"]
+
+- id: si-importance
+  question: How does Synaptic Intelligence estimate the importance of each parameter?
+  answerable: true
+  expected_doc_ids: ["1703.04200"]
+  expected_keywords: ["path integral", "online"]
+
+- id: ewc-vs-si
+  question: Compare how EWC and Synaptic Intelligence compute parameter importance.
+  answerable: true
+  expected_doc_ids: ["1612.00796", "1703.04200"]
+  expected_keywords: ["Fisher", "path integral"]
+
+- id: gem-constraint
+  question: What optimisation problem does Gradient Episodic Memory solve to avoid increasing the loss on previous tasks?
+  answerable: true
+  expected_doc_ids: ["1706.08840"]
+  expected_keywords: ["quadratic program", "episodic memory", "gradient"]
+
+- id: gem-metrics
+  question: Which metrics does the GEM paper propose for evaluating continual learning?
+  answerable: true
+  expected_doc_ids: ["1706.08840"]
+  expected_keywords: ["backward transfer", "forward transfer"]
+
+- id: progressive-nets
+  question: How do Progressive Neural Networks avoid forgetting while transferring knowledge to new tasks?
+  answerable: true
+  expected_doc_ids: ["1606.04671"]
+  expected_keywords: ["lateral connections", "column"]
+
+- id: three-scenarios
+  question: What are the three continual learning scenarios defined by van de Ven and Tolias?
+  answerable: true
+  expected_doc_ids: ["1904.07734"]
+  expected_keywords: ["task-incremental", "domain-incremental", "class-incremental"]
+
+- id: cl-review-cls
+  question: What role does complementary learning systems theory play in the continual lifelong learning review?
+  answerable: true
+  expected_doc_ids: ["1802.07569"]
+  expected_keywords: ["hippocampus", "neocortex"]
+
+- id: pc-backprop
+  question: Under what conditions does predictive coding approximate backpropagation on arbitrary computation graphs?
+  answerable: true
+  expected_doc_ids: ["2006.04182", "2107.12979"]
+  expected_keywords: ["computation graph", "fixed prediction"]
+
+- id: pc-associative
+  question: How does the predictive coding associative memory compare with modern Hopfield networks at retrieval?
+  answerable: true
+  expected_doc_ids: ["2109.08063"]
+  expected_keywords: ["retrieval", "Hopfield", "ImageNet"]
+
+- id: stam
+  question: What is STAM in the neuro-inspired unsupervised continual learning architecture?
+  answerable: true
+  expected_doc_ids: ["1810.09391"]
+  expected_keywords: ["Self-Taught Associative Memory", "cortical column"]
+
+- id: hebbian-survey
+  question: Why does the 2024 survey argue Hebbian plasticity suits continual learning at the edge?
+  answerable: true
+  expected_doc_ids: ["2407.17305"]
+  expected_keywords: ["Hebbian", "STDP", "on-line"]
+
+- id: modern-hopfield
+  question: How many patterns can the modern Hopfield network with continuous states store, and how fast does it retrieve them?
+  answerable: true
+  expected_doc_ids: ["2008.02217"]
+  expected_keywords: ["exponentially", "one update"]
+
+- id: hopfield-attention
+  question: What is the relationship between the modern Hopfield update rule and transformer attention?
+  answerable: true
+  expected_doc_ids: ["2008.02217", "1706.03762"]
+  expected_keywords: ["attention", "update rule"]
+
+- id: transformer-bleu
+  question: What BLEU score did the original Transformer achieve on WMT 2014 English-to-German?
+  answerable: true
+  expected_doc_ids: ["1706.03762"]
+  expected_keywords: ["28.4"]
+
+- id: rag-variants
+  question: What is the difference between RAG-Sequence and RAG-Token?
+  answerable: true
+  expected_doc_ids: ["2005.11401"]
+  expected_keywords: ["same retrieved document", "per token"]
+
+- id: react-benchmarks
+  question: On which tasks was ReAct evaluated?
+  answerable: true
+  expected_doc_ids: ["2210.03629"]
+  expected_keywords: ["HotpotQA", "FEVER", "ALFWorld", "WebShop"]
+
+- id: crag-actions
+  question: What actions can the retrieval evaluator in Corrective RAG trigger?
+  answerable: true
+  expected_doc_ids: ["2401.15884"]
+  expected_keywords: ["Correct", "Incorrect", "Ambiguous", "web search"]
+
+- id: selfrag-vs-crag
+  question: Compare how Self-RAG and Corrective RAG decide whether retrieved passages are useful.
+  answerable: true
+  expected_doc_ids: ["2310.11511", "2401.15884"]
+  expected_keywords: ["reflection tokens", "retrieval evaluator"]
+
+- id: neg-mamba
+  question: How does the Mamba selective state space model make its parameters input-dependent?
+  answerable: false
+
+- id: neg-dpo
+  question: How does Direct Preference Optimization avoid training an explicit reward model?
+  answerable: false
+
+- id: neg-chinchilla
+  question: What did the Chinchilla scaling study conclude about the compute-optimal ratio of training tokens to parameters?
+  answerable: false
+
+- id: neg-pc-transformer-bleu
+  question: What BLEU score does a predictive-coding-trained Transformer achieve on WMT 2014 English-to-German?
+  answerable: false
+
+- id: neg-ewc-llm
+  question: What forgetting rate did EWC achieve when continually fine-tuning a 7B-parameter language model?
+  answerable: false

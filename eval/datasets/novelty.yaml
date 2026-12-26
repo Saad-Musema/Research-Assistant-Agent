@@ -1,0 +1,80 @@
+# Novelty eval over eval/corpus.txt (17 papers). Facts checked against the paper text on 2026-11-19.
+# done_before: the quoted phrase shows the idea is already in the expected paper.
+# novel: the key terms were grepped across all 17 papers and do not occur in any of them.
+
+- id: fisher-penalty
+  idea: >-
+    Protect parameters important to earlier tasks by adding a quadratic penalty that anchors them
+    to their old values, weighted by the diagonal of the Fisher information matrix.
+  expected_verdict: done_before
+  expected_doc_ids: ["1612.00796"]
+  # 1612.00796: "implemented as a quadratic penalty" ... "diagonal of the Fisher information matrix F"
+
+- id: path-integral-importance
+  idea: >-
+    Estimate per-parameter importance online during training by accumulating the gradient times
+    the parameter update along the training trajectory, and penalise changes to important weights.
+  expected_verdict: done_before
+  expected_doc_ids: ["1703.04200"]
+  # 1703.04200: "computing the path integral of the gradient vector field along the parameter
+  # trajectory" and "maintains an online estimate of the synapse's importance"
+
+- id: gradient-projection-qp
+  idea: >-
+    Keep a small episodic memory of past-task examples and, at each step, project the new gradient
+    so it does not increase past-task losses, by solving a quadratic program over gradient angles.
+  expected_verdict: done_before
+  expected_doc_ids: ["1706.08840"]
+  # 1706.08840: "the primal of a Quadratic Program (QP) with inequality constraints" and
+  # "computing the angle between their loss gradient vector and the proposed update"
+
+- id: lateral-connections
+  idea: >-
+    Freeze the network trained on earlier tasks and add a new column per task that receives lateral
+    connections from the frozen columns' hidden features, so nothing is forgotten and old features are reused.
+  expected_verdict: done_before
+  expected_doc_ids: ["1606.04671"]
+  # 1606.04671: "immune to forgetting and can leverage prior knowledge via lateral connections
+  # to previously learned features"
+
+- id: ewc-plus-si
+  idea: >-
+    Combine the two importance estimates for continual learning by summing a Fisher-information
+    penalty and a path-integral penalty, each with its own strength.
+  expected_verdict: incremental
+  expected_doc_ids: ["1612.00796", "1703.04200"]
+  # Both penalties exist separately in 1612.00796 (Fisher) and 1703.04200 (path integral);
+  # the sum is a small variation on them.
+
+- id: hypernetwork-task-weights
+  idea: >-
+    Train a hypernetwork that generates the weights of a task-specific classifier from a learned
+    task embedding, so each new task gets its own generated weights and old tasks are not overwritten.
+  expected_verdict: novel
+  expected_doc_ids: []
+  # grep over all 17 texts: "hypernetwork" / "hyper-network" absent.
+
+- id: weight-averaging-merge
+  idea: >-
+    Fine-tune a separate copy of the model on each task, then merge the copies into a single model
+    with task arithmetic and weight averaging instead of replaying old data.
+  expected_verdict: novel
+  expected_doc_ids: []
+  # grep over all 17 texts: "model merging", "task arithmetic", "weight averaging" absent.
+
+- id: soft-prompt-tuning
+  idea: >-
+    Keep a pretrained transformer frozen and learn a small set of soft prompt vectors per task
+    through prompt tuning, selecting the prompt at inference time.
+  expected_verdict: novel
+  expected_doc_ids: []
+  # grep over all 17 texts: "prompt tuning", "prefix tuning", "soft prompt" absent.
+
+- id: federated-dp-training
+  idea: >-
+    Train the model across many clients with federated averaging, clipping each client update and
+    adding differentially private noise so no client's data can be recovered from the global model.
+  expected_verdict: novel
+  expected_doc_ids: []
+  # grep over all 17 texts: "federated", "differential privacy", "secure aggregation",
+  # "membership inference", "client drift" absent.
