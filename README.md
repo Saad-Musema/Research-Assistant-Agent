@@ -270,7 +270,7 @@ uv run pytest -q
 cd web && npm run lint && node --experimental-strip-types scripts/check-references.ts && npm run build
 ```
 
-The suite runs 353 tests offline in about 5 s, using a scripted fake model, a hash embedder and a fake
+The suite runs 682 tests offline in about 30 s, using a scripted fake model, a hash embedder and a fake
 arXiv client. It includes known-answer tests for RRF, the metrics and percentiles; regression tests for
 concurrency, prompt-injected evidence, cache replay and BibTeX/HTML escaping; and one shared JSON
 fixture for citation labelling that both the Python and TypeScript implementations must pass.
