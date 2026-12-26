@@ -213,6 +213,8 @@ docs/superpowers/
 data/index/
 data/cache/
 data/library.db
+data/papers/*
+!data/papers/.gitkeep
 .claude/worktrees/
 web/node_modules/
 web/.next/
